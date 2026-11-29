@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 
 STATUS_SET = {"todo", "doing", "done", "blocked"}
+PRIORITY_SET = {"P0", "P1", "P2"}
+DEFAULT_PRIORITY = "P2"
 SUMMARY_MARK = "<!-- EVENT_TRACKER_SUMMARY -->"
 
 
@@ -130,6 +132,12 @@ def parse_done_at(value):
         fail("--done-at 需为 YYYY-MM-DD 或 ISO8601 时间戳，收到: %r" % value)
 
 
+def norm_priority(value):
+    """统一优先级写法；缺省或非法值一律按默认 P2（未标注即 P2）处理。"""
+    v = str(value or "").strip().upper()
+    return v if v in PRIORITY_SET else DEFAULT_PRIORITY
+
+
 def iso_week_label(day):
     year, week, _ = day.isocalendar()
     return "%d-W%02d" % (year, week)
@@ -166,6 +174,9 @@ def cmd_log(args):
         parse_day(args.deadline, "--deadline")
     if args.status not in STATUS_SET:
         fail("--status 必须是 %s 之一" % ", ".join(sorted(STATUS_SET)))
+    prio = norm_priority(args.priority)
+    if args.priority and prio != str(args.priority).strip().upper():
+        fail("--priority 必须是 P0/P1/P2 之一")
     d = data_dir(vault)
     d.mkdir(parents=True, exist_ok=True)
     events = latest_events(load_events(vault))
@@ -179,6 +190,7 @@ def cmd_log(args):
         "when": day.isoformat(),
         "deadline": args.deadline or "",
         "status": args.status,
+        "priority": prio,
         "tags": tags,
         "note": args.note or "",
         "done_at": (parse_done_at(args.done_at) or now.isoformat(timespec="seconds"))
@@ -191,6 +203,7 @@ def cmd_log(args):
     if rec["deadline"]:
         print("  deadline: " + rec["deadline"])
     print("  status:   " + rec["status"])
+    print("  priority: " + rec["priority"])
 
 
 def cmd_update(args):
@@ -218,6 +231,11 @@ def cmd_update(args):
         updated["tags"] = [t.strip() for t in args.tag.split(",") if t.strip()] if args.tag else []
     if args.note is not None:
         updated["note"] = args.note
+    if args.priority is not None:
+        new_prio = norm_priority(args.priority)
+        if args.priority and new_prio != str(args.priority).strip().upper():
+            fail("--priority 必须是 P0/P1/P2 之一")
+        updated["priority"] = new_prio
 
     now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     updated["ts"] = now
@@ -231,7 +249,7 @@ def cmd_update(args):
     with events_path(vault).open("a", encoding="utf-8") as f:
         f.write(json.dumps(updated, ensure_ascii=False) + "\n")
     print("已更新 %s → [%s] %s" % (args.id, updated["status"], updated["event"]))
-    for k in ("what", "deadline", "tags", "note"):
+    for k in ("what", "deadline", "tags", "note", "priority"):
         if updated.get(k) != base.get(k):
             print("  %s: %s → %s" % (k, base.get(k, ""), updated.get(k, "")))
     if updated.get("done_at") and not base.get("done_at"):
@@ -255,6 +273,12 @@ def cmd_list(args):
     if args.tag:
         wanted = {t.strip() for t in args.tag.split(",") if t.strip()}
         rows = [e for e in rows if wanted & set(e.get("tags", []))]
+    if args.priority:
+        wanted = {p.strip().upper() for p in args.priority.split(",") if p.strip()}
+        bad = wanted - PRIORITY_SET
+        if bad:
+            fail("--priority 只接受 P0/P1/P2，收到: " + ", ".join(sorted(bad)))
+        rows = [e for e in rows if norm_priority(e.get("priority")) in wanted]
     if args.due is not None:
         today = dt.date.today()
         kept = []
@@ -278,9 +302,9 @@ def cmd_list(args):
     for e in rows:
         dl = (" | 截止 " + e["deadline"]) if e.get("deadline") else ""
         tags = (" | #" + " #".join(e.get("tags", []))) if e.get("tags") else ""
-        print("%s [%s] %s — %s ( %s )%s%s" % (
-            e["id"], e.get("when", "?"), e.get("event", ""),
-            e.get("what", ""), e.get("status", "?"), dl, tags))
+        print("%s [%s] %s %s — %s ( %s )%s%s" % (
+            e["id"], e.get("when", "?"), norm_priority(e.get("priority")),
+            e.get("event", ""), e.get("what", ""), e.get("status", "?"), dl, tags))
 
 
 def write_review(path, content):
@@ -303,8 +327,15 @@ def stat_lines(rows, today=None):
     durations = []     # 完成耗时（天）
     overdue_open = 0   # 未完成且已逾期
     soon_open = 0      # 未完成且 7 天内到期
+    prio_total = {p: 0 for p in ("P0", "P1", "P2")}
+    prio_open = {p: 0 for p in ("P0", "P1", "P2")}
+    prio_overdue = {p: 0 for p in ("P0", "P1", "P2")}
     for e in rows:
         st = e.get("status", "?")
+        pr = norm_priority(e.get("priority"))
+        prio_total[pr] += 1
+        if st != "done":
+            prio_open[pr] += 1
         by_status[st] = by_status.get(st, 0) + 1
         for t in e.get("tags", []):
             by_tag[t] = by_tag.get(t, 0) + 1
@@ -332,6 +363,7 @@ def stat_lines(rows, today=None):
                 delta = (dt.date.fromisoformat(dl) - today).days
                 if delta < 0:
                     overdue_open += 1
+                    prio_overdue[pr] += 1
                 elif delta <= 7:
                     soon_open += 1
             except (ValueError, TypeError):
@@ -348,6 +380,10 @@ def stat_lines(rows, today=None):
     if durations:
         out.append("- 平均完成耗时: %.1f 天（样本 %d）" % (sum(durations) / len(durations), len(durations)))
     out.append("- 未完成逾期: %d 项 | 7 天内到期: %d 项" % (overdue_open, soon_open))
+    out.append("- 优先级分布: " + "、".join(
+        "%s %d 条（未完成 %d）" % (p, prio_total[p], prio_open[p])
+        for p in ("P0", "P1", "P2")))
+    out.append("- P0 未完成逾期: %d 项" % prio_overdue["P0"])
     return "\n".join(out)
 
 
@@ -359,9 +395,9 @@ def detail_lines(rows):
     for e in rows:
         dl = ("；截止 " + e["deadline"]) if e.get("deadline") else ""
         tags = ("；#" + " #".join(e.get("tags", []))) if e.get("tags") else ""
-        out.append("- [%s][%s] **%s**：%s%s%s" % (
-            e.get("when", "?"), e.get("status", "?"), e.get("event", ""),
-            e.get("what", ""), dl, tags))
+        out.append("- [%s][%s] %s **%s**：%s%s%s" % (
+            e.get("when", "?"), e.get("status", "?"), norm_priority(e.get("priority")),
+            e.get("event", ""), e.get("what", ""), dl, tags))
         if e.get("note"):
             out.append("  - 备注: " + e["note"])
     return "\n".join(out)
@@ -392,15 +428,17 @@ def due_lines(rows, today=None):
     if overdue:
         out.append("### 已逾期")
         for e, days in sorted(overdue, key=lambda x: -x[1]):
-            out.append("- 逾期 %d 天 · [%s] **%s**（截止 %s）" % (
-                days, e.get("status", "?"), e.get("event", ""), e["deadline"]))
+            out.append("- 逾期 %d 天 · [%s] %s **%s**（截止 %s）" % (
+                days, e.get("status", "?"), norm_priority(e.get("priority")),
+                e.get("event", ""), e["deadline"]))
         out.append("")
     if soon:
         out.append("### 7 天内到期")
         for e, days in sorted(soon, key=lambda x: x[1]):
             label = "今天截止" if days == 0 else "%d 天后" % days
-            out.append("- %s · [%s] **%s**（截止 %s）" % (
-                label, e.get("status", "?"), e.get("event", ""), e["deadline"]))
+            out.append("- %s · [%s] %s **%s**（截止 %s）" % (
+                label, e.get("status", "?"), norm_priority(e.get("priority")),
+                e.get("event", ""), e["deadline"]))
     return "\n".join(out)
 
 
@@ -532,6 +570,8 @@ def build_parser():
     log.add_argument("--deadline", help="截止日 YYYY-MM-DD")
     log.add_argument("--status", default="doing", help="todo/doing/done/blocked")
     log.add_argument("--tag", help="逗号分隔标签")
+    log.add_argument("--priority", default=DEFAULT_PRIORITY,
+                     help="重要级别 P0/P1/P2（默认 P2）")
     log.add_argument("--note", default="", help="补充说明")
     log.add_argument("--done-at", help="完成时间 YYYY-MM-DD，默认done时为当前时刻")
     log.set_defaults(fn=cmd_log)
@@ -544,6 +584,7 @@ def build_parser():
     upd.add_argument("--deadline", help="新截止日 YYYY-MM-DD；传空字符串清空")
     upd.add_argument("--tag", help="新标签（逗号分隔）；传空字符串清空")
     upd.add_argument("--note", help="新备注；传空字符串清空")
+    upd.add_argument("--priority", help="重要级别 P0/P1/P2；传空字符串恢复默认 P2")
     upd.add_argument("--done-at", help="完成时间 YYYY-MM-DD，可修正补记任务的真实完成日")
     upd.set_defaults(fn=cmd_update)
 
@@ -553,6 +594,7 @@ def build_parser():
     lst.add_argument("--to", dest="to_date", help="结束日期")
     lst.add_argument("--status", help="按状态筛选")
     lst.add_argument("--tag", help="按标签筛选（逗号分隔）")
+    lst.add_argument("--priority", help="按重要级别筛选（逗号分隔 P0/P1/P2）")
     lst.add_argument("--due", type=int, metavar="N", help="N 天内到期或已逾期的未完成任务")
     lst.add_argument("--json", action="store_true", help="JSON 输出")
     lst.set_defaults(fn=cmd_list)

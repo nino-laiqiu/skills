@@ -13,6 +13,7 @@
   "when": "2026-11-23",
   "deadline": "2026-11-26",
   "status": "doing",
+  "priority": "P1",
   "tags": ["硬件", "电竞房"],
   "note": "",
   "done_at": ""
@@ -30,6 +31,7 @@
 | when | str | 是 | 事件发生日 `YYYY-MM-DD`（"什么时候"） |
 | deadline | str | 否 | 必须完成日 `YYYY-MM-DD`（"什么时候必须完成"） |
 | status | str | 是 | `todo` / `doing` / `done` / `blocked` |
+| priority | str | 否 | 重要级别 `P0` / `P1` / `P2`；缺省或非法值一律按 `P2`（默认档）处理 |
 | tags | array | 否 | 标签数组 |
 | note | str | 否 | 补充说明 |
 | done_at | str | 否 | 完成时间 ISO8601；`status=done` 时写入，可由 `--done-at` 指定真实完成日 |
@@ -52,6 +54,16 @@
 | 计划 / 打算 / 准备做 | `todo` |
 | 卡住了 / 受阻 / 等别人 | `blocked` |
 
+### 优先级判定（P0 / P1 / P2）
+
+| 语义 | priority |
+| --- | --- |
+| 不做会出事、卡住别人、今天/本周必须交付 | `P0` |
+| 重要但不紧急、有明确截止日的推进项 | `P1` |
+| 日常琐事、可延后、没特别说明轻重 | `P2` |
+
+口述中出现「最急」「必须优先」「卡着别人」→ P0；「尽快」「这周要」「重要」→ P1；未提轻重 → 默认 P2（不追问，除非明显是 P0）。
+
 ### 抽取示例
 
 > "昨天把水冷换了，但螺丝拧不上，这周之内必须搞定"
@@ -62,10 +74,10 @@
 
 ## update 命令约定
 
-`update <id> [--status] [--what] [--when] [--deadline] [--tag] [--note] [--done-at]`
+`update <id> [--status] [--what] [--when] [--deadline] [--tag] [--note] [--priority] [--done-at]`
 
 - 仅更新指定字段，其余继承最新版本；未提供的字段保持不变
-- `--deadline` / `--tag` / `--note` 传空字符串表示清空
+- `--deadline` / `--tag` / `--note` 传空字符串表示清空；`--priority` 传空字符串恢复默认 P2
 - `status` 转为 `done` 且无 `done_at` 时自动写入当前时刻；补记历史完成事项用 `--done-at YYYY-MM-DD` 指定真实完成日，避免按时完成率失真
 - `status` 从 `done` 转回其他状态时清空 `done_at`
 
@@ -77,6 +89,8 @@
 - 按时完成率 = 有截止日且有 `done_at` 的已完成任务中，`done_at` 日期 ≤ `deadline` 的比例；无样本时标注「无数据」
 - 平均完成耗时 = `done_at` 日期 − `when` 日期的均值（天）
 - 逾期/临期判定基于报告生成日，仅统计 `status != done` 且带截止日的事件
+- 优先级分布 = 各档位（P0/P1/P2）总条数与其中未完成条数；未标注按 P2 计；另单列「P0 未完成逾期」项数
+- 事件明细与「逾期与临期」条目逐条标注优先级（如 `[2026-11-28][doing] P2 **事件名**`）
 
 归纳正文由助手填写并替换占位标记，要求：按主题聚合进展、直接引用「逾期与临期」区块、给出下一步建议，不虚构事件明细之外的事实。
 
@@ -88,10 +102,19 @@
 
 数据与渲染逻辑分离：`scripts/dashboard.py` 提供 `build_dashboard`（HTML）与 `build_dashboard_md`（Markdown）两个生成器，`event_tracker.py` 负责命令调度。两者复用 `_deadline_status` 判定与相同排序口径。
 
-紧急度判定（以生成当天为基准，按 `deadline` 计算）：逾期（<0 天）> 今天截止 > 3 天内 > 7 天内 > 无截止；已完成项固定排末尾。看板仅作展示，不回写事件数据。
+紧急度判定（以生成当天为基准，按 `deadline` 计算）：逾期（<0 天）> 今天截止 > 3 天内 > 7 天内 > 无截止；已完成项固定排末尾。排序键依次为：是否完成 → 紧急度 → 截止日 → 优先级（P0 在前）→ id。看板仅作展示，不回写事件数据。
+
+重要级别完成度（HTML 顶部指标区 + MD 对应表格，口径一致，只统计看板当前年份的事件）：
+- 总任务数 / 完成数 / 未完成数（`status != done`，含 todo、doing、blocked）
+- 完成度 = 完成数 ÷ 总任务数（百分比，保留 1 位小数）
+- 已逾期未完成数、P0 未完成数、P0 已逾期未完成数
+- 延迟率 = 已逾期未完成数 ÷ 未完成数；未完成数为 0 时输出「—」（YAML 写 `delay_rate: null`）
+- 优先级缺省或非法值按 P2 统计，故 P0+P1+P2 条数之和恒等于总任务数
+
+HTML 版：指标卡中「完成数 / 未完成数 / 已逾期未完成 / P0 未完成 / P0 已逾期未完成」可点击筛选，与统计卡、标签筛选叠加；任务行带 `P0`/`P1`/`P2` 徽章（红/橙/灰）。
 
 Markdown 版约定：
-- YAML frontmatter 字段：`type: event-dashboard`、`year`、`generated`、`total`、`pending`、`overdue`、`due_soon`、`done`（供 Dataview 查询，满足 `total = pending + done`）
-- 正文含 `[!info]` 概览 callout、待办表（紧急度/事件/状态/截止日/标签/记录日/说明）、已完成表
+- YAML frontmatter 字段：`type: event-dashboard`、`year`、`generated`、`total`、`pending`、`overdue`、`due_soon`、`done`、`completion_rate`、`overdue_open`、`p0_total`、`p0_open`、`p0_overdue`、`delay_rate`（供 Dataview 查询，满足 `total = pending + done`）
+- 正文含「重要级别完成度」指标表、优先级分布一行、`[!info]` 概览 callout、待办表（紧急度/优先级/事件/状态/截止日/标签/记录日/说明）、已完成表（优先级/事件/截止日/标签/记录日/说明）
 - 表格单元格中的 `|` 转义为 `\|`，换行压平为空格；无数据时输出占位提示而非空表
 - 紧急度图标：🔴逾期 / 🟠今天 / 🟡3天内 / 🔵7天内 / ⚪无截止或更远

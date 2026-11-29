@@ -3,7 +3,7 @@ name: event-tracker
 description: "记录事件进展，周月归纳，生成看板。触发词：事件追踪、Event Tracker、记录事件、周梳理、看板、生成看板。"
 description_zh: "事件追踪：事件日记、周月归纳与看板"
 description_en: "Event Tracker: event journaling, reviews and dashboard"
-version: 0.5.0
+version: 0.6.0
 metadata: {"clawdbot": {"emoji": "📋"}}
 display_name: "事件追踪"
 display_name_en: "Event Tracker"
@@ -56,10 +56,11 @@ python scripts/event_tracker.py log \
   --when "2026-11-23" \
   --deadline "2026-11-26" \
   --status doing \
+  --priority P1 \
   --tag "硬件,电竞房"
 ```
 
-字段抽取规则见 `references/conventions.md`。必填：`--event`、`--what`；其余可省略（`--when` 默认今天）。记录后回显 ID 与关键字段供用户确认。
+字段抽取规则见 `references/conventions.md`。必填：`--event`、`--what`；其余可省略（`--when` 默认今天，`--priority` 缺省按 P2 处理）。记录后回显 ID 与关键字段供用户确认。
 
 ### 2. 更新进展
 
@@ -72,6 +73,7 @@ python scripts/event_tracker.py update E20261123-001 --status done --done-at 202
 ```
 
 - `--deadline` / `--tag` / `--note` 传空字符串表示清空；未提供的字段保持不变
+- `--priority P0|P1|P2` 调整重要级别，传空字符串恢复默认 P2
 - `status` 转 `done` 时自动写完成时间；**补记过去完成的事项必须带 `--done-at`**，否则按时完成率会被低估
 - 读取时按 `id` 折叠取最新版本，历史版本始终留在 JSONL 中可追溯
 
@@ -81,6 +83,7 @@ python scripts/event_tracker.py update E20261123-001 --status done --done-at 202
 python scripts/event_tracker.py list --date 2026-11-23        # 某天
 python scripts/event_tracker.py list --from 2026-11-01 --to 2026-11-30
 python scripts/event_tracker.py list --status doing --tag 硬件
+python scripts/event_tracker.py list --priority P0               # 只看 P0
 python scripts/event_tracker.py list --due 7                  # 逾期 + 未来7天内到期
 python scripts/event_tracker.py list --json                   # 结构化输出，便于二次处理
 ```
@@ -102,7 +105,7 @@ python scripts/event_tracker.py monthly --month 2026-11
 2. 依据「统计」「逾期与临期」「事件明细」撰写归纳正文，要求：
    - 按主题聚合进展，不逐条罗列
    - 直接引用报告中的「逾期与临期」区块，点名具体事项与逾期天数
-   - 参考按时完成率与平均耗时评估执行效率
+   - 参考按时完成率、平均耗时与优先级分布评估执行效率，点名未完成的 P0 事项
    - 给出下一步建议
    - 严禁虚构事件明细之外的事实
 3. 用归纳正文替换文件中的 `<!-- EVENT_TRACKER_SUMMARY -->` 标记行
@@ -124,9 +127,11 @@ python scripts/event_tracker.py web --year 2025               # 查看指定年�
 
 看板特性：
 - 只显示当年事件（按 `when` 字段年份过滤），标题标注年份；`--year` 可查看其他年份
-- 未完成优先，按紧急度排序：逾期 → 今天截止 → 3天内 → 7天内 → 无截止 → 已完成
-- HTML 版：顶部统计卡片可点击筛选（再点一次取消，可与标签筛选叠加），逾期红色、临近黄色、已完成半透明
-- Markdown 版：YAML frontmatter 含统计字段（可被 Dataview 查询），概览 callout + 待办表 + 已完成表，逾期 🔴 / 临期 🟠🟡
+- 未完成优先，按紧急度排序：逾期 → 今天截止 → 3天内 → 7天内 → 无截止 → 已完成（截止日相同时 P0 优先）
+- **重要级别完成度**：总任务数、完成数、未完成数、完成度（完成数÷总数）、已逾期未完成数、P0 未完成数、P0 已逾期未完成数、延迟率（已逾期未完成÷未完成数；无未完成时显示「—」）
+- HTML 版：指标卡与统计卡可点击筛选（再点一次取消，可与标签筛选叠加），任务行带 P0/P1/P2 徽章，逾期红色、临近黄色、已完成半透明
+- Markdown 版：YAML frontmatter 含统计字段（可被 Dataview 查询），含「重要级别完成度」表格、概览 callout、待办表与已完成表（均带优先级列），逾期 🔴 / 临期 🟠🟡
+- `priority` 缺省或非法值一律按 **P2** 统计（不设「未定级」桶，P0+P1+P2 数之和恒等于总数）
 - 两份看板统计口径与排序完全一致；零依赖、纯静态，数据更新后重跑命令刷新
 
 ### 6. 备份（backup）
@@ -152,4 +157,6 @@ zip 内分 `skill/`（技能全部文件）与 `data/`（事件流水、报告�
 - 归纳质量取决于事件明细的完整度；记录时字段越具体，梳理价值越高
 - 报告骨架由脚本生成，归纳部分需助手在对话中完成
 - 无 `category` / `amount` 字段：买东西、看书、看电视等场景只能用 `tags` + `note` 记录，无法统计金额、页数或时长
+- 优先级只有 P0/P1/P2 三档，未标注一律按 P2 计，没有「不适用/未定级」这一档
+- 延迟率只看「当前仍未完成且已逾期」的任务，不含历史上晚交付的已完成任务（那部分由按时完成率反映）
 - 按时完成率依赖 `done_at`；补记的历史完成事项若未指定 `--done-at`，会被视为当日完成
