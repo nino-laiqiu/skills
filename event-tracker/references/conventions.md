@@ -14,6 +14,12 @@
   "deadline": "2026-11-26",
   "status": "doing",
   "priority": "P1",
+  "category": "生活",
+  "progress": 60,
+  "next_action": "验证内存通道",
+  "blocker": "等待配件",
+  "waiting_on": "供应商",
+  "outcome": "",
   "tags": ["硬件", "电竞房"],
   "note": "",
   "done_at": ""
@@ -30,8 +36,14 @@
 | what | str | 是 | 做了什么 / 进展（"我做什么"） |
 | when | str | 是 | 事件发生日 `YYYY-MM-DD`（"什么时候"） |
 | deadline | str | 否 | 必须完成日 `YYYY-MM-DD`（"什么时候必须完成"） |
-| status | str | 是 | `todo` / `doing` / `done` / `blocked` |
+| status | str | 是 | `todo` / `doing` / `done` / `blocked` / `cancelled` |
 | priority | str | 否 | 重要级别 `P0` / `P1` / `P2`；缺省或非法值一律按 `P2`（默认档）处理 |
+| category | str | 否 | 一级分类：`工作` / `副业` / `学习` / `生活` / `健康` / `财务` / `娱乐`；缺省或非法值归入 `其他` |
+| progress | int/null | 否 | 进度 `0-100`；`status=done` 且未显式提供时默认 `100` |
+| next_action | str | 否 | 下一步具体动作 |
+| blocker | str | 否 | 当前卡点 |
+| waiting_on | str | 否 | 正在等待的人或事项 |
+| outcome | str | 否 | 完成/取消后的结果或复盘 |
 | tags | array | 否 | 标签数组 |
 | note | str | 否 | 补充说明 |
 | done_at | str | 否 | 完成时间 ISO8601；`status=done` 时写入，可由 `--done-at` 指定真实完成日 |
@@ -53,6 +65,7 @@
 | 正在进行 / 做到一半 / 待验证 | `doing` |
 | 计划 / 打算 / 准备做 | `todo` |
 | 卡住了 / 受阻 / 等别人 | `blocked` |
+| 不做了 / 取消 / 放弃 | `cancelled` |
 
 ### 优先级判定（P0 / P1 / P2）
 
@@ -64,20 +77,27 @@
 
 口述中出现「最急」「必须优先」「卡着别人」→ P0；「尽快」「这周要」「重要」→ P1；未提轻重 → 默认 P2（不追问，除非明显是 P0）。
 
+### 一级分类判定（固定 7 类 + 其他）
+
+一级分类是看板主筛选，固定为：`工作` / `副业` / `学习` / `生活` / `健康` / `财务` / `娱乐`。
+无法判断、旧数据缺失或历史非法值时归入 `其他`；`AI`、`notion`、`codex`、`电影` 这类具体词继续放在 `tags`。
+
 ### 抽取示例
 
 > "昨天把水冷换了，但螺丝拧不上，这周之内必须搞定"
 
 ```json
-{"event":"更换水冷","what":"水冷已换，散热器螺丝拧不上受阻","when":"<昨天日期>","deadline":"<本周日日期>","status":"blocked","tags":["硬件"]}
+{"event":"更换水冷","what":"水冷已换，散热器螺丝拧不上受阻","when":"<昨天日期>","deadline":"<本周日日期>","status":"blocked","category":"生活","tags":["硬件"]}
 ```
 
 ## update 命令约定
 
-`update <id> [--status] [--what] [--when] [--deadline] [--tag] [--note] [--priority] [--done-at]`
+`update <id> [--status] [--what] [--when] [--deadline] [--tag] [--category] [--progress] [--next] [--blocker] [--waiting-on] [--outcome] [--note] [--priority] [--done-at]`
 
 - 仅更新指定字段，其余继承最新版本；未提供的字段保持不变
-- `--deadline` / `--tag` / `--note` 传空字符串表示清空；`--priority` 传空字符串恢复默认 P2
+- `--deadline` / `--tag` / `--note` 传空字符串表示清空；`--priority` 传空字符串恢复默认 P2；`--category` 传空字符串归入 `其他`
+- `--progress` 接受 `0-100`，传空字符串清空；`--next` / `--blocker` / `--waiting-on` / `--outcome` 传空字符串清空
+- `status=done` 且未显式传 `--progress` 时自动写入 `100`；`status=cancelled` 与 `done` 同属关闭状态，不计入未完成或逾期
 - `status` 转为 `done` 且无 `done_at` 时自动写入当前时刻；补记历史完成事项用 `--done-at YYYY-MM-DD` 指定真实完成日，避免按时完成率失真
 - `status` 从 `done` 转回其他状态时清空 `done_at`
 
@@ -89,32 +109,38 @@
 - 按时完成率 = 有截止日且有 `done_at` 的已完成任务中，`done_at` 日期 ≤ `deadline` 的比例；无样本时标注「无数据」
 - 平均完成耗时 = `done_at` 日期 − `when` 日期的均值（天）
 - 逾期/临期判定基于报告生成日，仅统计 `status != done` 且带截止日的事件
+- 一级分类分布 = 按固定分类统计；旧事件缺失或非法值归入 `其他`
 - 优先级分布 = 各档位（P0/P1/P2）总条数与其中未完成条数；未标注按 P2 计；另单列「P0 未完成逾期」项数
-- 事件明细与「逾期与临期」条目逐条标注优先级（如 `[2026-11-28][doing] P2 **事件名**`）
+- 事件明细与「逾期与临期」条目逐条标注优先级（如 `[2026-11-28][doing] P2 **事件名**`）；事件明细同步展示进度、下一步、卡点、等待对象和结果
 
 归纳正文由助手填写并替换占位标记，要求：按主题聚合进展、直接引用「逾期与临期」区块、给出下一步建议，不虚构事件明细之外的事实。
 
-## 看板（dashboard.html + dashboard.md）
+## 看板（dashboard.html / dashboard.md + media.html / media.md + games.html / games.md）
 
-`web` 命令基于 `events.jsonl` 同时生成两份看板，输出到 `日记/DSH/`（可用 `--out` 覆盖基准路径，`.md` 自动生成在同目录）：
-- `dashboard.html` — 自包含静态 HTML，供浏览器打开，支持卡片与标签点击筛选
-- `dashboard.md` — Obsidian 原生 Markdown，可直接作为笔记打开
+`web` 命令基于 `events.jsonl` 同时生成主事件看板、独立媒体看板和独立游戏看板，输出到 `日记/DSH/`（可用 `--out` 覆盖基准路径，`.md` / `media.*` / `games.*` 自动生成在同目录）：
+- `dashboard.html` / `dashboard.md` — 主事件看板，只展示非媒体、非游戏事件；带 `影视`/`动漫`/`电影` 或 `游戏` 标签的事件会被移出
+- `media.html` / `media.md` — 独立影视与动漫看板，按「影视」「动漫」两个区块展示，可按年份、类型、状态和搜索筛选
+- `games.html` / `games.md` — 独立游戏看板，只展示带 `游戏` 标签的事件，可按年份、状态和搜索筛选
 
-数据与渲染逻辑分离：`scripts/dashboard.py` 提供 `build_dashboard`（HTML）与 `build_dashboard_md`（Markdown）两个生成器，`event_tracker.py` 负责命令调度。两者复用 `_deadline_status` 判定与相同排序口径。
+媒体/游戏识别口径：事件 `tags` 含 `影视` 或 `电影` 归入影视，含 `动漫` 归入动漫，同时含 `影视` 和 `动漫` 时按影视归属；含 `游戏` 标签的事件归入游戏看板。
 
-紧急度判定（以生成当天为基准，按 `deadline` 计算）：逾期（<0 天）> 今天截止 > 3 天内 > 7 天内 > 无截止；已完成项固定排末尾。排序键依次为：是否完成 → 紧急度 → 截止日 → 优先级（P0 在前）→ id。看板仅作展示，不回写事件数据。
+数据与渲染逻辑分离：`scripts/dashboard.py` 提供 `build_dashboard` / `build_dashboard_md`（主看板）、`build_media_dashboard` / `build_media_dashboard_md`（媒体看板）与 `build_game_dashboard` / `build_game_dashboard_md`（游戏看板），`event_tracker.py` 负责命令调度。主看板复用 `_deadline_status` 判定与排序口径。
 
-重要级别完成度（HTML 顶部指标区 + MD 对应表格，口径一致，只统计看板当前年份的事件）：
+紧急度判定（未完成事项以生成当天为基准，按 `deadline` 计算）：逾期（<0 天）> 今天截止 > 3 天内 > 7 天内 > 无截止；已完成项固定排末尾，其截止标签按 `done_at` 显示为「提前 N 天完成 / 按时完成 / 逾期 N 天完成」，不会按当前日期显示为逾期。排序键依次为：是否完成 → 紧急度 → 截止日 → 优先级（P0 在前）→ id。看板仅作展示，不回写事件数据。
+
+重要级别完成度（HTML 随所选年份动态更新；MD 固定统计默认年份，口径一致）：
 - 总任务数 / 完成数 / 未完成数（`status != done`，含 todo、doing、blocked）
 - 完成度 = 完成数 ÷ 总任务数（百分比，保留 1 位小数）
 - 已逾期未完成数、P0 未完成数、P0 已逾期未完成数
 - 延迟率 = 已逾期未完成数 ÷ 未完成数；未完成数为 0 时输出「—」（YAML 写 `delay_rate: null`）
 - 优先级缺省或非法值按 P2 统计，故 P0+P1+P2 条数之和恒等于总任务数
 
-HTML 版：指标卡中「完成数 / 未完成数 / 已逾期未完成 / P0 未完成 / P0 已逾期未完成」可点击筛选，与统计卡、标签筛选叠加；任务行带 `P0`/`P1`/`P2` 徽章（红/橙/灰）。
+HTML 版：默认选中当年，标题里的年份下拉框可切换数据中存在的其他年份（不提供「全部」），概览指标随年份重新计算；概览统计条为单层布局，可点击筛选项与一级分类、搜索叠加；分类区只显示一级分类按钮，不把标签全量展开为筛选按钮；每条事件下方显示小标签，搜索框可搜索标签或事件内容；长描述默认两行并支持展开，备注里的 URL 显示为「查看链接」；任务行带 `P0`/`P1`/`P2` 徽章（红/橙/灰）。
+
+生命周期视图：事件行展示 `progress`、`next_action`、`blocker`、`waiting_on`、`outcome`；`cancelled` 事件显示「已取消」，仍保留在数据中但不计入未完成、逾期和完成率分母之外的活跃任务。`show <id>` 查看完整版本时间线，`open` 查看全部未完成事项，`stale N` 查看超过 N 天未更新的未完成事项。
 
 Markdown 版约定：
 - YAML frontmatter 字段：`type: event-dashboard`、`year`、`generated`、`total`、`pending`、`overdue`、`due_soon`、`done`、`completion_rate`、`overdue_open`、`p0_total`、`p0_open`、`p0_overdue`、`delay_rate`（供 Dataview 查询，满足 `total = pending + done`）
-- 正文含「重要级别完成度」指标表、优先级分布一行、`[!info]` 概览 callout、待办表（紧急度/优先级/事件/状态/截止日/标签/记录日/说明）、已完成表（优先级/事件/截止日/标签/记录日/说明）
+- 正文含「重要级别完成度」指标表、优先级分布一行、`[!info]` 概览 callout、待办表（紧急度/优先级/分类/事件/状态/截止日/标签/记录日/说明）、已完成表（优先级/分类/事件/截止日/标签/记录日/说明）
 - 表格单元格中的 `|` 转义为 `\|`，换行压平为空格；无数据时输出占位提示而非空表
 - 紧急度图标：🔴逾期 / 🟠今天 / 🟡3天内 / 🔵7天内 / ⚪无截止或更远

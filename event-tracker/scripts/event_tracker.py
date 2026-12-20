@@ -7,9 +7,14 @@ import os
 import sys
 from pathlib import Path
 
-STATUS_SET = {"todo", "doing", "done", "blocked"}
+STATUS_SET = {"todo", "doing", "done", "blocked", "cancelled"}
+CLOSED_STATUSES = {"done", "cancelled"}
 PRIORITY_SET = {"P0", "P1", "P2"}
 DEFAULT_PRIORITY = "P2"
+PRIMARY_CATEGORIES = ("工作", "副业", "学习", "生活", "健康", "财务", "娱乐")
+FALLBACK_CATEGORY = "其他"
+CATEGORY_ORDER = PRIMARY_CATEGORIES + (FALLBACK_CATEGORY,)
+CATEGORY_SET = set(CATEGORY_ORDER)
 SUMMARY_MARK = "<!-- EVENT_TRACKER_SUMMARY -->"
 
 
@@ -138,6 +143,38 @@ def norm_priority(value):
     return v if v in PRIORITY_SET else DEFAULT_PRIORITY
 
 
+def norm_category(value):
+    """读取旧数据时归类；缺省或非法值归入“其他”。"""
+    v = str(value or "").strip()
+    return v if v in CATEGORY_SET else FALLBACK_CATEGORY
+
+
+def parse_category(value, label="--category"):
+    v = str(value or "").strip()
+    if not v:
+        return FALLBACK_CATEGORY
+    if v not in CATEGORY_SET:
+        fail("%s 必须是 %s 之一（留空归入其他）" % (label, "/".join(CATEGORY_ORDER)))
+    return v
+
+
+def parse_progress(value, label="--progress"):
+    if value is None:
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    if s.endswith("%"):
+        s = s[:-1].strip()
+    try:
+        n = int(s)
+    except ValueError:
+        fail("%s 需为 0-100 的整数，收到: %r" % (label, value))
+    if n < 0 or n > 100:
+        fail("%s 需为 0-100 的整数，收到: %r" % (label, value))
+    return n
+
+
 def iso_week_label(day):
     year, week, _ = day.isocalendar()
     return "%d-W%02d" % (year, week)
@@ -159,6 +196,15 @@ def event_day(e):
         return None
 
 
+def is_media_event(e):
+    tags = set(e.get("tags", []))
+    return bool(tags & {"影视", "动漫", "电影"})
+
+
+def is_game_event(e):
+    return "游戏" in set(e.get("tags", []))
+
+
 def cmd_config_check(args):
     vault = resolve_vault(args.vault)
     print("vault:    " + str(vault))
@@ -177,6 +223,10 @@ def cmd_log(args):
     prio = norm_priority(args.priority)
     if args.priority and prio != str(args.priority).strip().upper():
         fail("--priority 必须是 P0/P1/P2 之一")
+    category = parse_category(args.category, "--category")
+    progress = parse_progress(args.progress, "--progress")
+    if args.status == "done" and progress is None:
+        progress = 100
     d = data_dir(vault)
     d.mkdir(parents=True, exist_ok=True)
     events = latest_events(load_events(vault))
@@ -191,6 +241,12 @@ def cmd_log(args):
         "deadline": args.deadline or "",
         "status": args.status,
         "priority": prio,
+        "category": category,
+        "progress": progress,
+        "next_action": (args.next_action or "").strip(),
+        "blocker": (args.blocker or "").strip(),
+        "waiting_on": (args.waiting_on or "").strip(),
+        "outcome": (args.outcome or "").strip(),
         "tags": tags,
         "note": args.note or "",
         "done_at": (parse_done_at(args.done_at) or now.isoformat(timespec="seconds"))
@@ -204,6 +260,13 @@ def cmd_log(args):
         print("  deadline: " + rec["deadline"])
     print("  status:   " + rec["status"])
     print("  priority: " + rec["priority"])
+    print("  category: " + rec["category"])
+    if rec["progress"] is not None:
+        print("  progress: %d%%" % rec["progress"])
+    for label, key in (("next", "next_action"), ("blocker", "blocker"),
+                       ("waiting_on", "waiting_on"), ("outcome", "outcome")):
+        if rec[key]:
+            print("  %s: %s" % (label, rec[key]))
 
 
 def cmd_update(args):
@@ -236,6 +299,19 @@ def cmd_update(args):
         if args.priority and new_prio != str(args.priority).strip().upper():
             fail("--priority 必须是 P0/P1/P2 之一")
         updated["priority"] = new_prio
+    if args.category is not None:
+        updated["category"] = parse_category(args.category, "--category")
+    else:
+        updated["category"] = norm_category(updated.get("category"))
+    old_status = base.get("status")
+    if args.progress is not None:
+        updated["progress"] = parse_progress(args.progress, "--progress")
+    elif updated.get("status") == "done" and old_status != "done":
+        updated["progress"] = 100
+    for key, value in (("next_action", args.next_action), ("blocker", args.blocker),
+                       ("waiting_on", args.waiting_on), ("outcome", args.outcome)):
+        if value is not None:
+            updated[key] = value.strip() if value else ""
 
     now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     updated["ts"] = now
@@ -249,7 +325,8 @@ def cmd_update(args):
     with events_path(vault).open("a", encoding="utf-8") as f:
         f.write(json.dumps(updated, ensure_ascii=False) + "\n")
     print("已更新 %s → [%s] %s" % (args.id, updated["status"], updated["event"]))
-    for k in ("what", "deadline", "tags", "note", "priority"):
+    for k in ("what", "deadline", "category", "tags", "note", "priority",
+              "progress", "next_action", "blocker", "waiting_on", "outcome"):
         if updated.get(k) != base.get(k):
             print("  %s: %s → %s" % (k, base.get(k, ""), updated.get(k, "")))
     if updated.get("done_at") and not base.get("done_at"):
@@ -270,6 +347,9 @@ def cmd_list(args):
         rows = [e for e in rows if event_day(e) and event_day(e) <= hi]
     if args.status:
         rows = [e for e in rows if e.get("status") == args.status]
+    if args.category:
+        wanted_category = parse_category(args.category, "--category")
+        rows = [e for e in rows if norm_category(e.get("category")) == wanted_category]
     if args.tag:
         wanted = {t.strip() for t in args.tag.split(",") if t.strip()}
         rows = [e for e in rows if wanted & set(e.get("tags", []))]
@@ -283,7 +363,7 @@ def cmd_list(args):
         today = dt.date.today()
         kept = []
         for e in rows:
-            if e.get("status") == "done" or not e.get("deadline"):
+            if e.get("status") in CLOSED_STATUSES or not e.get("deadline"):
                 continue
             try:
                 delta = (dt.date.fromisoformat(e["deadline"]) - today).days
@@ -302,9 +382,128 @@ def cmd_list(args):
     for e in rows:
         dl = (" | 截止 " + e["deadline"]) if e.get("deadline") else ""
         tags = (" | #" + " #".join(e.get("tags", []))) if e.get("tags") else ""
-        print("%s [%s] %s %s — %s ( %s )%s%s" % (
-            e["id"], e.get("when", "?"), norm_priority(e.get("priority")),
-            e.get("event", ""), e.get("what", ""), e.get("status", "?"), dl, tags))
+        prog = (" | 进度 " + format_progress(e.get("progress"))) if e.get("progress") is not None else ""
+        print("%s [%s] %s %s %s — %s ( %s )%s%s%s" % (
+            e["id"], e.get("when", "?"), norm_category(e.get("category")),
+            norm_priority(e.get("priority")),
+            e.get("event", ""), e.get("what", ""), e.get("status", "?"), dl, prog, tags))
+
+
+def format_progress(value):
+    return "" if value is None or value == "" else "%d%%" % int(value)
+
+
+def open_sort_key(e):
+    dl = e.get("deadline") or "9999"
+    pr = norm_priority(e.get("priority"))
+    return (dl, {"P0": 0, "P1": 1, "P2": 2}.get(pr, 9), e.get("when", ""), e.get("id", ""))
+
+
+def print_open_line(e):
+    extra = []
+    progress = format_progress(e.get("progress"))
+    if progress:
+        extra.append("进度 " + progress)
+    if e.get("next_action"):
+        extra.append("下一步 " + e["next_action"])
+    if e.get("blocker"):
+        extra.append("卡点 " + e["blocker"])
+    if e.get("waiting_on"):
+        extra.append("等待 " + e["waiting_on"])
+    dl = (" | 截止 " + e["deadline"]) if e.get("deadline") else ""
+    tail = (" | " + " | ".join(extra)) if extra else ""
+    print("%s [%s] %s %s %s — %s ( %s )%s%s" % (
+        e["id"], e.get("when", "?"), norm_category(e.get("category")),
+        norm_priority(e.get("priority")), e.get("event", ""), e.get("what", ""),
+        e.get("status", "?"), dl, tail))
+
+
+def cmd_show(args):
+    vault = resolve_vault(args.vault)
+    versions = [e for e in load_events(vault) if e.get("id") == args.id]
+    if not versions:
+        fail("未找到事件 id: %s" % args.id)
+    current = versions[-1]
+    if args.json:
+        print(json.dumps(versions, ensure_ascii=False, indent=2))
+        return
+    print("事件: %s" % current.get("event", ""))
+    fields = (
+        ("id", "id"), ("when", "when"), ("deadline", "deadline"),
+        ("status", "status"), ("progress", "progress"), ("priority", "priority"),
+        ("category", "category"), ("next_action", "next_action"),
+        ("blocker", "blocker"), ("waiting_on", "waiting_on"),
+        ("outcome", "outcome"), ("what", "what"), ("tags", "tags"),
+        ("note", "note"), ("done_at", "done_at"),
+    )
+    for label, key in fields:
+        value = current.get(key)
+        if key == "progress" and value is not None:
+            value = "%d%%" % value
+        if key == "tags" and value:
+            value = ", ".join(value)
+        if value not in (None, ""):
+            print("  %s: %s" % (label, value))
+    print("")
+    print("时间线:")
+    for i, e in enumerate(versions, 1):
+        print("  %d. [%s] %s %s" % (i, e.get("ts", "?"), e.get("status", "?"),
+                                   e.get("what", "")))
+        details = []
+        progress = format_progress(e.get("progress"))
+        if progress:
+            details.append("progress=" + progress)
+        for label, key in (("next", "next_action"), ("blocker", "blocker"),
+                           ("waiting_on", "waiting_on"), ("outcome", "outcome")):
+            if e.get(key):
+                details.append("%s=%s" % (label, e[key]))
+        if details:
+            print("     " + " | ".join(details))
+
+
+def cmd_open(args):
+    vault = resolve_vault(args.vault)
+    rows = [e for e in latest_events(load_events(vault))
+            if e.get("status") not in CLOSED_STATUSES]
+    rows.sort(key=open_sort_key)
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return
+    if not rows:
+        print("没有未完成事项")
+        return
+    for e in rows:
+        print_open_line(e)
+
+
+def cmd_stale(args):
+    vault = resolve_vault(args.vault)
+    days = args.days if args.days is not None else 7
+    if days < 0:
+        fail("stale 天数不能为负数")
+    now = dt.datetime.now().astimezone()
+    rows = []
+    for e in latest_events(load_events(vault)):
+        if e.get("status") in CLOSED_STATUSES:
+            continue
+        try:
+            last = dt.datetime.fromisoformat(e.get("ts", ""))
+            if last.tzinfo is None:
+                last = last.replace(tzinfo=now.tzinfo)
+        except (ValueError, TypeError):
+            continue
+        age = (now - last).total_seconds() / 86400.0
+        if age >= days:
+            rows.append((e, age))
+    rows.sort(key=lambda item: item[1], reverse=True)
+    if args.json:
+        print(json.dumps([e for e, _ in rows], ensure_ascii=False, indent=2))
+        return
+    if not rows:
+        print("没有超过 %d 天未更新的未完成事项" % days)
+        return
+    for e, age in rows:
+        print("%s 已 %d 天未更新 | %s" % (e.get("id", "?"), int(age), e.get("event", "")))
 
 
 def write_review(path, content):
@@ -321,6 +520,7 @@ def write_review(path, content):
 def stat_lines(rows, today=None):
     today = today or dt.date.today()
     by_status = {}
+    by_category = {}
     by_tag = {}
     done_with_dl = 0   # 有截止日的已完成任务
     on_time = 0        # 其中按时完成
@@ -334,9 +534,11 @@ def stat_lines(rows, today=None):
         st = e.get("status", "?")
         pr = norm_priority(e.get("priority"))
         prio_total[pr] += 1
-        if st != "done":
+        if st not in CLOSED_STATUSES:
             prio_open[pr] += 1
         by_status[st] = by_status.get(st, 0) + 1
+        category = norm_category(e.get("category"))
+        by_category[category] = by_category.get(category, 0) + 1
         for t in e.get("tags", []):
             by_tag[t] = by_tag.get(t, 0) + 1
 
@@ -358,7 +560,7 @@ def stat_lines(rows, today=None):
                         on_time += 1
                 except (ValueError, TypeError):
                     pass
-        elif dl:
+        elif st not in CLOSED_STATUSES and dl:
             try:
                 delta = (dt.date.fromisoformat(dl) - today).days
                 if delta < 0:
@@ -372,6 +574,8 @@ def stat_lines(rows, today=None):
     out = ["## 统计", ""]
     out.append("- 事件总数: %d" % len(rows))
     out.append("- 状态分布: " + ("、".join("%s %d" % (k, v) for k, v in sorted(by_status.items())) or "无"))
+    out.append("- 一级分类: " + ("、".join(
+        "%s %d" % (c, by_category[c]) for c in CATEGORY_ORDER if c in by_category) or "无"))
     out.append("- 标签分类: " + ("、".join("%s %d" % (k, v) for k, v in sorted(by_tag.items())) or "无"))
     if done_with_dl:
         out.append("- 按时完成率: %d/%d（%.0f%%）" % (on_time, done_with_dl, 100.0 * on_time / done_with_dl))
@@ -395,9 +599,17 @@ def detail_lines(rows):
     for e in rows:
         dl = ("；截止 " + e["deadline"]) if e.get("deadline") else ""
         tags = ("；#" + " #".join(e.get("tags", []))) if e.get("tags") else ""
-        out.append("- [%s][%s] %s **%s**：%s%s%s" % (
+        out.append("- [%s][%s] %s [%s] **%s**：%s%s%s" % (
             e.get("when", "?"), e.get("status", "?"), norm_priority(e.get("priority")),
+            norm_category(e.get("category")),
             e.get("event", ""), e.get("what", ""), dl, tags))
+        progress = format_progress(e.get("progress"))
+        if progress:
+            out.append("  - 进度: " + progress)
+        for label, key in (("下一步", "next_action"), ("卡点", "blocker"),
+                           ("等待", "waiting_on"), ("结果", "outcome")):
+            if e.get(key):
+                out.append("  - %s: %s" % (label, e[key]))
         if e.get("note"):
             out.append("  - 备注: " + e["note"])
     return "\n".join(out)
@@ -409,7 +621,7 @@ def due_lines(rows, today=None):
     out = ["## 逾期与临期", ""]
     overdue, soon = [], []
     for e in rows:
-        if e.get("status") == "done":
+        if e.get("status") in CLOSED_STATUSES:
             continue
         dl = e.get("deadline", "")
         if not dl:
@@ -493,28 +705,47 @@ def cmd_monthly(args):
 
 def cmd_web(args):
     vault = resolve_vault(args.vault)
-    rows = latest_events(load_events(vault))
+    all_rows = latest_events(load_events(vault))
+    media_rows = [e for e in all_rows if is_media_event(e)]
+    game_rows = [e for e in all_rows if is_game_event(e)]
+    main_rows = [e for e in all_rows if not is_media_event(e) and not is_game_event(e)]
     year = args.year if args.year else dt.date.today().year
-    total = len(rows)
-    rows = [e for e in rows if event_day(e) and event_day(e).year == year]
-    from dashboard import build_dashboard, build_dashboard_md
+    main_current = [e for e in main_rows if event_day(e) and event_day(e).year == year]
+    media_current = [e for e in media_rows if event_day(e) and event_day(e).year == year]
+    game_current = [e for e in game_rows if event_day(e) and event_day(e).year == year]
+    from dashboard import (build_dashboard, build_dashboard_md,
+                           build_media_dashboard, build_media_dashboard_md,
+                           build_game_dashboard, build_game_dashboard_md)
     out = Path(args.out).expanduser() if args.out else (data_dir(vault) / "dashboard.html")
     if out.suffix.lower() != ".html":
         out = out.with_suffix(".html")
     md_out = out.with_suffix(".md")
+    media_out = out.parent / "media.html"
+    media_md_out = out.parent / "media.md"
+    game_out = out.parent / "games.html"
+    game_md_out = out.parent / "games.md"
 
-    for target, content in ((out, build_dashboard(rows, year=year)),
-                            (md_out, build_dashboard_md(rows, year=year))):
+    for target, content in ((out, build_dashboard(main_rows, year=year)),
+                            (md_out, build_dashboard_md(main_current, year=year)),
+                            (media_out, build_media_dashboard(media_rows, year=year)),
+                            (media_md_out, build_media_dashboard_md(media_current, year=year)),
+                            (game_out, build_game_dashboard(game_rows, year=year)),
+                            (game_md_out, build_game_dashboard_md(game_current, year=year))):
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(target.suffix + ".tmp")
         tmp.write_text(content, encoding="utf-8")
         os.replace(str(tmp), str(target))
 
-    print("已生成 HTML 看板: %s（%d 条事件，%d 年）" % (out, len(rows), year))
-    print("已生成 MD 看板:   %s（Obsidian 可直接打开）" % md_out)
-    if total != len(rows):
-        print("已过滤 %d 条非 %d 年事件（可用 --year 查看其他年份）" % (total - len(rows), year))
-    print("更新数据后重跑本命令刷新两份看板。")
+    print("已生成 HTML 看板: %s（默认 %d 年，当前 %d 条，共 %d 条可切换）" % (
+        out, year, len(main_current), len(main_rows)))
+    print("已生成 MD 看板:   %s（%d 年，%d 条）" % (md_out, year, len(main_current)))
+    print("已生成媒体 HTML:  %s（%d 年，当前 %d 条，共 %d 条）" % (
+        media_out, year, len(media_current), len(media_rows)))
+    print("已生成媒体 MD:    %s（%d 年，%d 条）" % (media_md_out, year, len(media_current)))
+    print("已生成游戏 HTML:  %s（%d 年，当前 %d 条，共 %d 条）" % (
+        game_out, year, len(game_current), len(game_rows)))
+    print("已生成游戏 MD:    %s（%d 年，%d 条）" % (game_md_out, year, len(game_current)))
+    print("更新数据后重跑本命令刷新六份看板。")
 
 
 def cmd_backup(args):
@@ -568,23 +799,36 @@ def build_parser():
     log.add_argument("--what", required=True, help="做了什么/进展")
     log.add_argument("--when", help="发生日 YYYY-MM-DD，默认今天")
     log.add_argument("--deadline", help="截止日 YYYY-MM-DD")
-    log.add_argument("--status", default="doing", help="todo/doing/done/blocked")
+    log.add_argument("--status", default="doing", help="todo/doing/done/blocked/cancelled")
     log.add_argument("--tag", help="逗号分隔标签")
+    log.add_argument("--category", default=FALLBACK_CATEGORY,
+                     help="一级分类：工作/副业/学习/生活/健康/财务/娱乐（默认其他）")
     log.add_argument("--priority", default=DEFAULT_PRIORITY,
                      help="重要级别 P0/P1/P2（默认 P2）")
+    log.add_argument("--progress", help="进度 0-100；done 未提供时默认 100")
+    log.add_argument("--next", "--next-action", dest="next_action", help="下一步动作")
+    log.add_argument("--blocker", help="当前卡点")
+    log.add_argument("--waiting-on", help="等待对象")
+    log.add_argument("--outcome", help="结果/复盘")
     log.add_argument("--note", default="", help="补充说明")
     log.add_argument("--done-at", help="完成时间 YYYY-MM-DD，默认done时为当前时刻")
     log.set_defaults(fn=cmd_log)
 
     upd = sub.add_parser("update", help="更新事件进展（追加新版本，保留历史）")
     upd.add_argument("id", help="事件 id，如 E20261123-001")
-    upd.add_argument("--status", help="新状态 todo/doing/done/blocked")
+    upd.add_argument("--status", help="新状态 todo/doing/done/blocked/cancelled")
     upd.add_argument("--what", help="新进展描述")
     upd.add_argument("--when", help="新发生日 YYYY-MM-DD")
     upd.add_argument("--deadline", help="新截止日 YYYY-MM-DD；传空字符串清空")
     upd.add_argument("--tag", help="新标签（逗号分隔）；传空字符串清空")
+    upd.add_argument("--category", help="一级分类：工作/副业/学习/生活/健康/财务/娱乐；传空字符串归入其他")
     upd.add_argument("--note", help="新备注；传空字符串清空")
     upd.add_argument("--priority", help="重要级别 P0/P1/P2；传空字符串恢复默认 P2")
+    upd.add_argument("--progress", help="进度 0-100；传空字符串清空")
+    upd.add_argument("--next", "--next-action", dest="next_action", help="下一步动作；传空字符串清空")
+    upd.add_argument("--blocker", help="当前卡点；传空字符串清空")
+    upd.add_argument("--waiting-on", help="等待对象；传空字符串清空")
+    upd.add_argument("--outcome", help="结果/复盘；传空字符串清空")
     upd.add_argument("--done-at", help="完成时间 YYYY-MM-DD，可修正补记任务的真实完成日")
     upd.set_defaults(fn=cmd_update)
 
@@ -593,11 +837,26 @@ def build_parser():
     lst.add_argument("--from", dest="from_date", help="起始日期")
     lst.add_argument("--to", dest="to_date", help="结束日期")
     lst.add_argument("--status", help="按状态筛选")
+    lst.add_argument("--category", help="按一级分类筛选")
     lst.add_argument("--tag", help="按标签筛选（逗号分隔）")
     lst.add_argument("--priority", help="按重要级别筛选（逗号分隔 P0/P1/P2）")
     lst.add_argument("--due", type=int, metavar="N", help="N 天内到期或已逾期的未完成任务")
     lst.add_argument("--json", action="store_true", help="JSON 输出")
     lst.set_defaults(fn=cmd_list)
+
+    show = sub.add_parser("show", help="查看单个事件的当前状态和完整时间线")
+    show.add_argument("id", help="事件 id")
+    show.add_argument("--json", action="store_true", help="JSON 输出全部版本")
+    show.set_defaults(fn=cmd_show)
+
+    op = sub.add_parser("open", help="列出全部未完成事项")
+    op.add_argument("--json", action="store_true", help="JSON 输出")
+    op.set_defaults(fn=cmd_open)
+
+    st = sub.add_parser("stale", help="列出长期未更新的未完成事项")
+    st.add_argument("days", nargs="?", type=int, default=7, help="超过多少天未更新，默认 7")
+    st.add_argument("--json", action="store_true", help="JSON 输出")
+    st.set_defaults(fn=cmd_stale)
 
     wk = sub.add_parser("weekly", help="生成周梳理骨架")
     wk.add_argument("--date", help="基准日期，默认今天")
@@ -609,7 +868,7 @@ def build_parser():
 
     web = sub.add_parser("web", help="生成静态 HTML 看板")
     web.add_argument("--out", help="输出路径，默认 <vault>/日记/DSH/dashboard.html")
-    web.add_argument("--year", type=int, help="只显示指定年份事件，默认当年")
+    web.add_argument("--year", type=int, help="默认选中的年份（默认当年）")
     web.set_defaults(fn=cmd_web)
 
     bk = sub.add_parser("backup", help="打包技能与数据为 zip 备份")

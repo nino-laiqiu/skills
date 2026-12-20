@@ -17,7 +17,10 @@ import sys
 
 VERSION = "0.4.2"
 
-DEFAULT_DATA_PATH = "E:/ai/消费分析/data/bookkeeping.json"
+# 默认账本随技能包走:skills/bookkeeping/scripts/../data/bookkeeping.json
+# 优先级:--data 参数 > BOOKKEEPING_DATA 环境变量 > 技能包内 data/bookkeeping.json
+_SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_DATA_PATH = os.path.join(_SKILL_DIR, "data", "bookkeeping.json")
 DATA_PATH = os.environ.get("BOOKKEEPING_DATA", DEFAULT_DATA_PATH)
 
 PAYLOAD_VERSION = 1
@@ -369,9 +372,12 @@ def cmd_list(args, path):
                           "records": out}, ensure_ascii=False))
         return 0
     total = round(sum(r["amount"] for r in out), 2)
+    shown = out[:args.limit] if args.limit else out
     print("共 {} 条记录,合计 {} 元:".format(len(out), rmb(total)))
-    for r in out:
+    for r in shown:
         print("  " + record_line(r))
+    if args.limit and len(out) > args.limit:
+        print("  ... 仅显示前 {} 条(共 {} 条)".format(args.limit, len(out)))
     return 0
 
 

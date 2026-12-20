@@ -3,7 +3,7 @@ name: event-tracker
 description: "记录事件进展，周月归纳，生成看板。触发词：事件追踪、Event Tracker、记录事件、周梳理、看板、生成看板。"
 description_zh: "事件追踪：事件日记、周月归纳与看板"
 description_en: "Event Tracker: event journaling, reviews and dashboard"
-version: 0.6.0
+version: 0.7.0
 metadata: {"clawdbot": {"emoji": "📋"}}
 display_name: "事件追踪"
 display_name_en: "Event Tracker"
@@ -24,6 +24,7 @@ visibility: "public"
 - **查询**：用户问"之前那件事什么时候截止""某天记了什么""哪些快到期了"（`list --due 7`）
 - **周/月梳理**：用户说"这周梳理一下""周总结""这个月做了什么"——生成报告骨架并由助手回填归纳
 - **看板**：用户说"生成看板""看看还有什么没做"——产出 HTML 与 Markdown 双份看板
+- **媒体与游戏同步**：用户说"同步 Movie&TV List / Animation / Game Time""拉取 2026 电影/动漫/游戏"——通过 Notion MCP 拉取并按标题匹配更新事件，规则见 `references/notion-media-sync.md`
 
 ## 环境前提
 
@@ -57,10 +58,15 @@ python scripts/event_tracker.py log \
   --deadline "2026-11-26" \
   --status doing \
   --priority P1 \
+  --category 生活 \
+  --progress 60 \
+  --next "验证内存通道" \
+  --blocker "等待配件" \
+  --waiting-on "供应商" \
   --tag "硬件,电竞房"
 ```
 
-字段抽取规则见 `references/conventions.md`。必填：`--event`、`--what`；其余可省略（`--when` 默认今天，`--priority` 缺省按 P2 处理）。记录后回显 ID 与关键字段供用户确认。
+字段抽取规则见 `references/conventions.md`。必填：`--event`、`--what`；其余可省略（`--when` 默认今天，`--priority` 缺省按 P2 处理，`--category` 缺省归入「其他」，`--progress` 在 `done` 时默认 100）。记录后回显 ID 与关键字段供用户确认。
 
 ### 2. 更新进展
 
@@ -68,12 +74,16 @@ python scripts/event_tracker.py log \
 
 ```bash
 python scripts/event_tracker.py update E20261123-001 --status done --what "装好了，双通道已验证"
-python scripts/event_tracker.py update E20261123-001 --deadline 2026-11-30 --tag "硬件,电竞房"
+python scripts/event_tracker.py update E20261123-001 --deadline 2026-11-30 --category 生活 --tag "硬件,电竞房"
+python scripts/event_tracker.py update E20261123-001 --progress 80 --next "验证稳定性" --blocker "" --outcome "已完成装机"
 python scripts/event_tracker.py update E20261123-001 --status done --done-at 2026-11-25  # 补记真实完成日
 ```
 
 - `--deadline` / `--tag` / `--note` 传空字符串表示清空；未提供的字段保持不变
+- `--category` 必须是 工作 / 副业 / 学习 / 生活 / 健康 / 财务 / 娱乐 之一，传空字符串归入「其他」
 - `--priority P0|P1|P2` 调整重要级别，传空字符串恢复默认 P2
+- `--progress 0-100` 设置进度，传空字符串清空；`--next` / `--blocker` / `--waiting-on` / `--outcome` 设置下一步、卡点、等待对象和结果，传空字符串清空
+- `--status cancelled` 表示取消，取消和完成都不再计入未完成或逾期
 - `status` 转 `done` 时自动写完成时间；**补记过去完成的事项必须带 `--done-at`**，否则按时完成率会被低估
 - 读取时按 `id` 折叠取最新版本，历史版本始终留在 JSONL 中可追溯
 
@@ -82,10 +92,14 @@ python scripts/event_tracker.py update E20261123-001 --status done --done-at 202
 ```bash
 python scripts/event_tracker.py list --date 2026-11-23        # 某天
 python scripts/event_tracker.py list --from 2026-11-01 --to 2026-11-30
-python scripts/event_tracker.py list --status doing --tag 硬件
+python scripts/event_tracker.py list --category 生活 --status doing
+python scripts/event_tracker.py list --tag 硬件
 python scripts/event_tracker.py list --priority P0               # 只看 P0
 python scripts/event_tracker.py list --due 7                  # 逾期 + 未来7天内到期
 python scripts/event_tracker.py list --json                   # 结构化输出，便于二次处理
+python scripts/event_tracker.py show E20261123-001            # 单事件当前状态 + 完整时间线
+python scripts/event_tracker.py open                          # 全部未完成事项
+python scripts/event_tracker.py stale 7                       # 超过 7 天未更新的未完成事项
 ```
 
 查询结果按截止日升序（无截止排末尾），便于先看最紧急的。
@@ -115,9 +129,10 @@ python scripts/event_tracker.py monthly --month 2026-11
 
 ### 5. 看板（web）
 
-一次生成两份看板，直观展示未完成任务、截止日期与紧急度：
-- `dashboard.html` — 自包含静态 HTML，浏览器打开，支持点击筛选
-- `dashboard.md` — Obsidian 原生 Markdown，可直接在 vault 中打开查看
+一次生成主事件看板、影视/动漫看板和游戏看板共六份文件：
+- `dashboard.html` / `dashboard.md` — 主事件看板，只展示非媒体事件
+- `media.html` / `media.md` — 独立影视与动漫看板，按影视/动漫分区
+- `games.html` / `games.md` — 独立游戏看板，只展示带 `游戏` 标签的事件
 
 ```bash
 python scripts/event_tracker.py web                          # 默认输出到 <vault>/日记/DSH/dashboard.*
@@ -126,12 +141,17 @@ python scripts/event_tracker.py web --year 2025               # 查看指定年�
 ```
 
 看板特性：
-- 只显示当年事件（按 `when` 字段年份过滤），标题标注年份；`--year` 可查看其他年份
+- HTML 默认显示当年事件，标题里的年份是可切换下拉框（只列出数据中存在的年份，不含「全部」）；切换年份后指标卡与统计卡动态更新；`--year` 可指定默认选中的年份
+- Markdown 按默认年份生成
 - 未完成优先，按紧急度排序：逾期 → 今天截止 → 3天内 → 7天内 → 无截止 → 已完成（截止日相同时 P0 优先）
 - **重要级别完成度**：总任务数、完成数、未完成数、完成度（完成数÷总数）、已逾期未完成数、P0 未完成数、P0 已逾期未完成数、延迟率（已逾期未完成÷未完成数；无未完成时显示「—」）
-- HTML 版：指标卡与统计卡可点击筛选（再点一次取消，可与标签筛选叠加），任务行带 P0/P1/P2 徽章，逾期红色、临近黄色、已完成半透明
-- Markdown 版：YAML frontmatter 含统计字段（可被 Dataview 查询），含「重要级别完成度」表格、概览 callout、待办表与已完成表（均带优先级列），逾期 🔴 / 临期 🟠🟡
+- HTML 版：概览指标合并为单层统计条并可点击筛选；顶部只按一级分类筛选；每条事件下方显示小标签；搜索框可搜索标签或事件内容；长描述默认两行并支持展开，备注里的 URL 显示为「查看链接」
+- 事件行会展示 `progress`、`next_action`、`blocker`、`waiting_on`、`outcome`；`cancelled` 显示为已取消，不计入未完成和逾期
+- 媒体看板：带 `影视`/`动漫`/`电影` 标签的事件从主看板移出，进入 `media.html`；可按年份、影视/动漫类型、状态和搜索筛选，并按影视/动漫两个区块展示
+- 游戏看板：带 `游戏` 标签的事件从主看板移出，进入 `games.html`；可按年份、状态和搜索筛选
+- Markdown 版：YAML frontmatter 含统计字段（可被 Dataview 查询），含「重要级别完成度」表格、概览 callout、待办表与已完成表（均带优先级与一级分类列），逾期 🔴 / 临期 🟠🟡
 - `priority` 缺省或非法值一律按 **P2** 统计（不设「未定级」桶，P0+P1+P2 数之和恒等于总数）
+- `category` 固定为 工作 / 副业 / 学习 / 生活 / 健康 / 财务 / 娱乐 七个一级分类；旧事件缺失或非法值时默认归入「其他」
 - 两份看板统计口径与排序完全一致；零依赖、纯静态，数据更新后重跑命令刷新
 
 ### 6. 备份（backup）
@@ -145,6 +165,10 @@ python scripts/event_tracker.py backup --out "E:/backup.zip"  # 自定义路径
 
 zip 内分 `skill/`（技能全部文件）与 `data/`（事件流水、报告、看板）两区，附 `RESTORE.txt` 恢复说明。换电脑时解压后按说明放回对应位置即可。
 
+### 7. Notion 媒体同步
+
+电影、动漫和游戏以 Notion 为源，不重复手工记事件。拉取 `Movie&TV List`、`Animation` 和 `Game Time` 的 2026 数据后，按 `references/notion-media-sync.md` 的字段映射和标题归一化规则同步：匹配已有事件则追加更新版本，未匹配才新增；状态更新以 Notion 为准（Done → done、Doing → doing、Fail → cancelled）。
+
 ## 交互约定
 
 - 记录后回显事件 ID 与关键字段，让用户确认
@@ -156,7 +180,8 @@ zip 内分 `skill/`（技能全部文件）与 `data/`（事件流水、报告�
 
 - 归纳质量取决于事件明细的完整度；记录时字段越具体，梳理价值越高
 - 报告骨架由脚本生成，归纳部分需助手在对话中完成
-- 无 `category` / `amount` 字段：买东西、看书、看电视等场景只能用 `tags` + `note` 记录，无法统计金额、页数或时长
+- 一级分类固定为 7 类加「其他」，不支持用户自定义一级分类；主题关键词继续放在 `tags`
+- 无 `amount` / `duration` 字段：买东西、看书、看电视等场景只能用 `tags` + `note` 记录，无法统计金额、页数或时长
 - 优先级只有 P0/P1/P2 三档，未标注一律按 P2 计，没有「不适用/未定级」这一档
 - 延迟率只看「当前仍未完成且已逾期」的任务，不含历史上晚交付的已完成任务（那部分由按时完成率反映）
 - 按时完成率依赖 `done_at`；补记的历史完成事项若未指定 `--done-at`，会被视为当日完成
