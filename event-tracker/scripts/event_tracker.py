@@ -605,6 +605,9 @@ def cmd_diary_add(args):
         updates["mood"] = mood
     if energy is not None:
         updates["energy"] = energy
+    mood_emoji = (getattr(args, "mood_emoji", None) or "").strip()
+    if mood_emoji:
+        updates["mood_emoji"] = mood_emoji
     fm, _ = _split_frontmatter(existing)
     if args.tag:
         tags = _fm_array(_fm_get(fm, "tags"))
@@ -633,6 +636,8 @@ def cmd_diary_add(args):
         print("  mood: %s" % mood)
     if energy is not None:
         print("  energy: %s" % energy)
+    if mood_emoji:
+        print("  mood_emoji: %s" % mood_emoji)
 
 
 def cmd_diary_show(args):
@@ -673,8 +678,10 @@ def cmd_diary_list(args):
         text = p.read_text(encoding="utf-8")
         fm, body = _split_frontmatter(text)
         tags = _fm_array(_fm_get(fm, "tags"))
+        mood_emoji = _fm_get(fm, "mood_emoji")
+        emoji_text = (" | " + mood_emoji) if mood_emoji else ""
         tag_text = (" | #" + " #".join(tags)) if tags else ""
-        print("%s | %d 字%s" % (day.isoformat(), len(body.strip()), tag_text))
+        print("%s | %d 字%s%s" % (day.isoformat(), len(body.strip()), emoji_text, tag_text))
 
 
 def cmd_diary_search(args):
@@ -1263,6 +1270,7 @@ def build_parser():
     dadd.add_argument("--content", required=True, help="日记正文")
     dadd.add_argument("--mood", help="心情 1-10")
     dadd.add_argument("--energy", help="精力 1-10")
+    dadd.add_argument("--mood-emoji", dest="mood_emoji", help="心情 emoji，原样写入 frontmatter 的 mood_emoji")
     dadd.add_argument("--tag", help="逗号分隔标签")
     dadd.add_argument("--event-id", dest="event_id", help="逗号分隔关联事件 ID")
     dadd.set_defaults(fn=cmd_diary_add)

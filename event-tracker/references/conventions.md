@@ -152,11 +152,13 @@ event_ids: [E20261220-001]
 | date | str | 与文件名一致的 `YYYY-MM-DD` |
 | mood | int | 心情 1-10，可选，未提供时不写该字段 |
 | energy | int | 精力 1-10，可选，未提供时不写该字段 |
+| mood_emoji | str | 心情 emoji（如 😭），可选，与 `mood` 数字并存；Notion 导入的往期日记只有 emoji 没有分数，多篇同日时可能是列表 |
 | tags | array | 日记标签，与事件 `tags` 相互独立，多次写入合并去重 |
 | event_ids | array | 关联的事件 ID（如 `E20261220-001`），多次写入合并去重 |
 
 约定：
 
+- **触发条件**：用户话语里出现「日记」二字才写入 `diary`；没有「日记」字样的说法（如"记一下今天"）按事件处理，归属不清时先问用户
 - 一天一个文件；`diary add` 多次写同一天时**追加**到 `## 今日记录` 小节末尾，不覆盖已有正文
 - frontmatter 由脚本维护（`type` / `date` / `mood` / `energy` / `tags` / `event_ids`），其余字段原样保留
 - `mood` / `energy` 只接受 1-10 的整数，越界或非数字直接报错

@@ -1,9 +1,9 @@
 ---
 name: event-tracker
-description: "记录事件进展、写日记、周月归纳、生成看板。触发词：事件追踪、Event Tracker、写日记、日记、记录事件、周梳理、看板、生成看板。"
+description: "记录事件进展、写日记、周月归纳、生成看板。触发词：事件追踪、Event Tracker、日记、写日记、记录事件、周梳理、看板、生成看板。"
 description_zh: "事件追踪：事件日记、周月归纳与看板"
 description_en: "Event Tracker: event journaling, reviews and dashboard"
-version: 0.8.1
+version: 0.8.3
 metadata: {"clawdbot": {"emoji": "📋"}}
 display_name: "事件追踪"
 display_name_en: "Event Tracker"
@@ -23,7 +23,7 @@ visibility: "public"
 - **记录运动**：用户描述"今天跑步 5 公里 30 分钟"时，用 `sport` 命令或 `log` 的运动字段记录
 - **更新**：用户说"那件事做完了""截止日改到下周""被卡住了"——用 `update` 追加新版本，不覆盖历史
 - **查询**：用户问"之前那件事什么时候截止""某天记了什么""哪些快到期了"（`list --due 7`）
-- **写日记**：用户说"记一下今天""写日记""今天心情不错"——用 `diary add` 追加到当天 Markdown 日记；用户问"这天都发生了什么"用 `day --date` 把日记与当天事件一起看
+- **写日记**：用户话语里出现「日记」二字（如"写日记：……""补 12-18 的日记""今天的日记"）——用 `diary add` 追加到当天 Markdown 日记。**没出现「日记」二字一律不走 diary**："记一下今天""今天心情不错"这类说法按事件处理，归属不清时先问用户。用户问"这天都发生了什么"用 `day --date` 把日记与当天事件一起看
 - **周/月梳理**：用户说"这周梳理一下""周总结""这个月做了什么"——生成报告骨架并由助手回填归纳
 - **看板**：用户说"生成看板""看看还有什么没做"——产出 HTML 与 Markdown 双份看板
 - **媒体与游戏同步**：用户说"同步 Movie&TV List / Animation / Game Time""拉取 2026 电影/动漫/游戏"——通过 Notion MCP 拉取并按标题匹配更新事件，规则见 `references/notion-media-sync.md`
@@ -139,7 +139,7 @@ python scripts/event_tracker.py stale 7                       # 超过 7 天未�
 日记是独立的 Markdown 文件，落在 vault 的 `日记/DSH/diary/YYYY-MM-DD.md`，**不写入 `events.jsonl`**，在 Obsidian 里直接可读（YAML frontmatter + 正文）。
 
 ```bash
-python scripts/event_tracker.py diary add --content "今天把日记能力补上了，心情不错" --mood 7 --energy 6 --tag "工作,开发" --event-id E20261220-001
+python scripts/event_tracker.py diary add --content "今天把日记能力补上了，心情不错" --mood 7 --energy 6 --mood-emoji 😊 --tag "工作,开发" --event-id E20261220-001
 python scripts/event_tracker.py diary add --date 2026-12-20 --content "晚上又想到一个点子"   # 同一天再写一段，追加不覆盖
 python scripts/event_tracker.py diary show --date 2026-12-20     # 看当天日记原文
 python scripts/event_tracker.py diary list --from 2026-12-01 --to 2026-12-31
@@ -148,7 +148,8 @@ python scripts/event_tracker.py day --date 2026-12-20            # 当天日记 
 ```
 
 - 一天一个文件；同一天多次 `diary add` 都追加到 `## 今日记录` 小节末尾，不覆盖已有正文
-- `--mood` / `--energy` 为 1-10 整数，写入 frontmatter；`--tag`、`--event-id` 与已有值合并去重
+- 触发判定：话语里出现「日记」二字才写日记；「记一下今天」这类不带「日记」的说法默认走事件录入，真伪不明时先问用户要写日记还是记事件
+- `--mood` / `--energy` 为 1-10 整数；`--mood-emoji` 原样写 emoji，存 frontmatter 的 `mood_emoji`（与 `mood` 并存，Notion 导入的旧日记就是 emoji 形式）；`--tag`、`--event-id` 与已有值合并去重
 - `--date` 省略时默认今天，也可用来补写过去的日记
 - 只写 `diary/` 下的文件，不碰用户已有的其他日记 `.md`
 
