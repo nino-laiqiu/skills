@@ -6,7 +6,7 @@
 
 | 技能 | 说明 |
 | --- | --- |
-| `event-tracker` | 事件追踪：事件流水、生命周期、周/月归纳、HTML/Markdown 看板、Notion 媒体与游戏同步。触发词：事件追踪、Event Tracker、记录事件、周梳理、看板、影视动漫游戏同步。 |
+| `event-tracker` | 事件追踪：事件流水、生命周期、运动记录、周/月归纳、HTML/Markdown 看板、Notion 媒体与游戏同步。触发词：事件追踪、Event Tracker、记录事件、周梳理、看板、影视动漫游戏同步。 |
 | `bookkeeping` | AI 记账与消费分析：口述记账、批量导入、消费统计、增长分析、HTML/Markdown 报告。触发词：记账、记一笔、消费、支出、消费统计分析。 |
 
 ## 安装

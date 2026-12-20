@@ -48,6 +48,21 @@ def _media_kind(x):
     return "其他"
 
 
+def _sport_summary(x):
+    parts = []
+    if x.get("sport_type"):
+        parts.append(str(x["sport_type"]))
+    if x.get("duration_min") is not None:
+        parts.append("%d 分钟" % int(x["duration_min"]))
+    if x.get("distance_km") is not None:
+        parts.append("%g 公里" % float(x["distance_km"]))
+    if x.get("intensity"):
+        parts.append("强度 " + str(x["intensity"]))
+    if x.get("calories") is not None:
+        parts.append("%d 千卡" % int(x["calories"]))
+    return " · ".join(parts)
+
+
 def _year_of(e):
     try:
         return dt.date.fromisoformat(str(e.get("when") or "")).year
@@ -126,6 +141,11 @@ def _prepare(events, today):
             "blocker": e.get("blocker", ""),
             "waiting_on": e.get("waiting_on", ""),
             "outcome": e.get("outcome", ""),
+            "sport_type": e.get("sport_type", ""),
+            "duration_min": e.get("duration_min"),
+            "distance_km": e.get("distance_km"),
+            "intensity": e.get("intensity", ""),
+            "calories": e.get("calories"),
             "priority": prio,
             "prio_label": PRIORITY_META[prio][0],
             "category": _category(e),
@@ -264,6 +284,9 @@ def build_dashboard(events, today=None, year=None):
             lifecycle_parts.append("等待 " + x["waiting_on"])
         if x["outcome"]:
             lifecycle_parts.append("结果 " + x["outcome"])
+        sport = _sport_summary(x)
+        if sport:
+            lifecycle_parts.append("运动 " + sport)
         lifecycle_html = ('<div class="lifecycle">%s</div>' % "".join(
             '<span>%s</span>' % _esc(p) for p in lifecycle_parts)) if lifecycle_parts else ""
         rows.append(
@@ -554,6 +577,9 @@ def build_dashboard_md(events, today=None, year=None):
                            ("等待", "waiting_on"), ("结果", "outcome")):
             if x.get(key):
                 parts.append("%s: %s" % (label, x[key]))
+        sport = _sport_summary(x)
+        if sport:
+            parts.append("运动: " + sport)
         if x.get("note"):
             parts.append("备注: " + x["note"])
         return "；".join(p for p in parts if p)

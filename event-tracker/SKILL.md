@@ -20,6 +20,7 @@ visibility: "public"
 ## 何时使用
 
 - **记录**：用户描述一件正在推进的事（如"今天把主板换了，下周三前要装好系统"），含事件名、做了什么、时间、截止时间四要素
+- **记录运动**：用户描述"今天跑步 5 公里 30 分钟"时，用 `sport` 命令或 `log` 的运动字段记录
 - **更新**：用户说"那件事做完了""截止日改到下周""被卡住了"——用 `update` 追加新版本，不覆盖历史
 - **查询**：用户问"之前那件事什么时候截止""某天记了什么""哪些快到期了"（`list --due 7`）
 - **周/月梳理**：用户说"这周梳理一下""周总结""这个月做了什么"——生成报告骨架并由助手回填归纳
@@ -68,6 +69,20 @@ python scripts/event_tracker.py log \
 
 字段抽取规则见 `references/conventions.md`。必填：`--event`、`--what`；其余可省略（`--when` 默认今天，`--priority` 缺省按 P2 处理，`--category` 缺省归入「其他」，`--progress` 在 `done` 时默认 100）。记录后回显 ID 与关键字段供用户确认。
 
+### 1c. 记录运动
+
+用户说"今天跑步 5 公里 30 分钟""骑车 20 公里"这类内容时，用 `sport` 快捷命令：
+
+```bash
+python scripts/event_tracker.py sport \
+  --type 跑步 --duration 30 --distance 5 --intensity 中 --calories 320 \
+  --date 2026-12-20 --note "夜跑"
+```
+
+- 自动生成 `category=健康`、`tags=["运动", "跑步"]`、`status=done`、`progress=100` 的事件。
+- 写入 `sport_type`、`duration_min`、`distance_km`、`intensity`、`calories` 字段。
+- 也可在 `log` / `update` 中使用 `--sport-type --duration --distance --intensity --calories`。
+
 ### 2. 更新进展
 
 事情状态会变化（doing→done、截止日调整、受阻解除）。用 `update` 追加新版本，**不改写历史**：
@@ -83,6 +98,7 @@ python scripts/event_tracker.py update E20261123-001 --status done --done-at 202
 - `--category` 必须是 工作 / 副业 / 学习 / 生活 / 健康 / 财务 / 娱乐 之一，传空字符串归入「其他」
 - `--priority P0|P1|P2` 调整重要级别，传空字符串恢复默认 P2
 - `--progress 0-100` 设置进度，传空字符串清空；`--next` / `--blocker` / `--waiting-on` / `--outcome` 设置下一步、卡点、等待对象和结果，传空字符串清空
+- `--sport-type` / `--duration` / `--distance` / `--intensity` / `--calories` 更新运动字段，传空字符串清空
 - `--status cancelled` 表示取消，取消和完成都不再计入未完成或逾期
 - `status` 转 `done` 时自动写完成时间；**补记过去完成的事项必须带 `--done-at`**，否则按时完成率会被低估
 - 读取时按 `id` 折叠取最新版本，历史版本始终留在 JSONL 中可追溯

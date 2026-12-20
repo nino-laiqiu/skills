@@ -11,6 +11,7 @@ STATUS_SET = {"todo", "doing", "done", "blocked", "cancelled"}
 CLOSED_STATUSES = {"done", "cancelled"}
 PRIORITY_SET = {"P0", "P1", "P2"}
 DEFAULT_PRIORITY = "P2"
+INTENSITY_SET = {"低", "中", "高"}
 PRIMARY_CATEGORIES = ("工作", "副业", "学习", "生活", "健康", "财务", "娱乐")
 FALLBACK_CATEGORY = "其他"
 CATEGORY_ORDER = PRIMARY_CATEGORIES + (FALLBACK_CATEGORY,)
@@ -175,6 +176,75 @@ def parse_progress(value, label="--progress"):
     return n
 
 
+def parse_minutes(value, label="--duration"):
+    if value is None:
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        n = int(s)
+    except ValueError:
+        fail("%s 需为正整数分钟，收到: %r" % (label, value))
+    if n <= 0:
+        fail("%s 需为正整数分钟，收到: %r" % (label, value))
+    return n
+
+
+def parse_distance(value, label="--distance"):
+    if value is None:
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        v = float(s)
+    except ValueError:
+        fail("%s 需为非负数字，收到: %r" % (label, value))
+    if v < 0:
+        fail("%s 需为非负数字，收到: %r" % (label, value))
+    return v
+
+
+def parse_calories(value, label="--calories"):
+    if value is None:
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        n = int(s)
+    except ValueError:
+        fail("%s 需为非负整数，收到: %r" % (label, value))
+    if n < 0:
+        fail("%s 需为非负整数，收到: %r" % (label, value))
+    return n
+
+
+def parse_intensity(value, label="--intensity"):
+    v = str(value or "").strip()
+    if not v:
+        return ""
+    if v not in INTENSITY_SET:
+        fail("%s 必须是 低/中/高 之一，收到: %r" % (label, value))
+    return v
+
+
+def sport_summary(e):
+    parts = []
+    if e.get("sport_type"):
+        parts.append(str(e["sport_type"]))
+    if e.get("duration_min") is not None:
+        parts.append("%d 分钟" % int(e["duration_min"]))
+    if e.get("distance_km") is not None:
+        parts.append("%g 公里" % float(e["distance_km"]))
+    if e.get("intensity"):
+        parts.append("强度 " + str(e["intensity"]))
+    if e.get("calories") is not None:
+        parts.append("%d 千卡" % int(e["calories"]))
+    return " · ".join(parts)
+
+
 def iso_week_label(day):
     year, week, _ = day.isocalendar()
     return "%d-W%02d" % (year, week)
@@ -227,6 +297,11 @@ def cmd_log(args):
     progress = parse_progress(args.progress, "--progress")
     if args.status == "done" and progress is None:
         progress = 100
+    sport_type = (args.sport_type or "").strip()
+    duration_min = parse_minutes(args.duration, "--duration")
+    distance_km = parse_distance(args.distance, "--distance")
+    intensity = parse_intensity(args.intensity, "--intensity")
+    calories = parse_calories(args.calories, "--calories")
     d = data_dir(vault)
     d.mkdir(parents=True, exist_ok=True)
     events = latest_events(load_events(vault))
@@ -247,6 +322,11 @@ def cmd_log(args):
         "blocker": (args.blocker or "").strip(),
         "waiting_on": (args.waiting_on or "").strip(),
         "outcome": (args.outcome or "").strip(),
+        "sport_type": sport_type,
+        "duration_min": duration_min,
+        "distance_km": distance_km,
+        "intensity": intensity,
+        "calories": calories,
         "tags": tags,
         "note": args.note or "",
         "done_at": (parse_done_at(args.done_at) or now.isoformat(timespec="seconds"))
@@ -267,6 +347,9 @@ def cmd_log(args):
                        ("waiting_on", "waiting_on"), ("outcome", "outcome")):
         if rec[key]:
             print("  %s: %s" % (label, rec[key]))
+    summary = sport_summary(rec)
+    if summary:
+        print("  运动: " + summary)
 
 
 def cmd_update(args):
@@ -312,6 +395,16 @@ def cmd_update(args):
                        ("waiting_on", args.waiting_on), ("outcome", args.outcome)):
         if value is not None:
             updated[key] = value.strip() if value else ""
+    if args.sport_type is not None:
+        updated["sport_type"] = args.sport_type.strip()
+    for key, value, parser, label in (
+        ("duration_min", args.duration, parse_minutes, "--duration"),
+        ("distance_km", args.distance, parse_distance, "--distance"),
+        ("intensity", args.intensity, parse_intensity, "--intensity"),
+        ("calories", args.calories, parse_calories, "--calories"),
+    ):
+        if value is not None:
+            updated[key] = parser(value, label)
 
     now = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     updated["ts"] = now
@@ -326,11 +419,68 @@ def cmd_update(args):
         f.write(json.dumps(updated, ensure_ascii=False) + "\n")
     print("已更新 %s → [%s] %s" % (args.id, updated["status"], updated["event"]))
     for k in ("what", "deadline", "category", "tags", "note", "priority",
-              "progress", "next_action", "blocker", "waiting_on", "outcome"):
+              "progress", "next_action", "blocker", "waiting_on", "outcome",
+              "sport_type", "duration_min", "distance_km", "intensity", "calories"):
         if updated.get(k) != base.get(k):
             print("  %s: %s → %s" % (k, base.get(k, ""), updated.get(k, "")))
     if updated.get("done_at") and not base.get("done_at"):
         print("  完成时间: " + updated["done_at"])
+
+
+def cmd_sport(args):
+    vault = resolve_vault(args.vault)
+    day = parse_day(args.date, "--date") if args.date else dt.date.today()
+    sport_type = (args.type or "").strip()
+    if not sport_type:
+        fail("--type 不能为空")
+    duration = parse_minutes(args.duration, "--duration")
+    if duration is None:
+        fail("--duration 不能为空")
+    distance = parse_distance(args.distance, "--distance")
+    intensity = parse_intensity(args.intensity, "--intensity")
+    calories = parse_calories(args.calories, "--calories")
+    events = latest_events(load_events(vault))
+    now = dt.datetime.now().astimezone()
+    detail = ["%s %d 分钟" % (sport_type, duration)]
+    if distance is not None:
+        detail.append("%g 公里" % distance)
+    if intensity:
+        detail.append("强度 " + intensity)
+    if calories is not None:
+        detail.append("%d 千卡" % calories)
+    tags = ["运动"]
+    if sport_type not in tags:
+        tags.append(sport_type)
+    rec = {
+        "id": next_event_id(events, day.isoformat()),
+        "ts": now.isoformat(timespec="seconds"),
+        "event": sport_type,
+        "what": "，".join(detail),
+        "when": day.isoformat(),
+        "deadline": "",
+        "status": "done",
+        "priority": "P2",
+        "category": "健康",
+        "progress": 100,
+        "next_action": "",
+        "blocker": "",
+        "waiting_on": "",
+        "outcome": "",
+        "sport_type": sport_type,
+        "duration_min": duration,
+        "distance_km": distance,
+        "intensity": intensity,
+        "calories": calories,
+        "tags": tags,
+        "note": (args.note or "").strip(),
+        "done_at": parse_done_at(day.isoformat()),
+    }
+    with events_path(vault).open("a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    print("已记录运动 %s [%s] %s" % (rec["id"], rec["when"], rec["event"]))
+    print("  what:     " + rec["what"])
+    print("  category: " + rec["category"])
+    print("  tags:     " + ", ".join(rec["tags"]))
 
 
 def cmd_list(args):
@@ -434,7 +584,9 @@ def cmd_show(args):
         ("category", "category"), ("next_action", "next_action"),
         ("blocker", "blocker"), ("waiting_on", "waiting_on"),
         ("outcome", "outcome"), ("what", "what"), ("tags", "tags"),
-        ("note", "note"), ("done_at", "done_at"),
+        ("sport_type", "sport_type"), ("duration_min", "duration_min"),
+        ("distance_km", "distance_km"), ("intensity", "intensity"),
+        ("calories", "calories"), ("note", "note"), ("done_at", "done_at"),
     )
     for label, key in fields:
         value = current.get(key)
@@ -610,6 +762,9 @@ def detail_lines(rows):
                            ("等待", "waiting_on"), ("结果", "outcome")):
             if e.get(key):
                 out.append("  - %s: %s" % (label, e[key]))
+        sport = sport_summary(e)
+        if sport:
+            out.append("  - 运动: " + sport)
         if e.get("note"):
             out.append("  - 备注: " + e["note"])
     return "\n".join(out)
@@ -810,6 +965,11 @@ def build_parser():
     log.add_argument("--blocker", help="当前卡点")
     log.add_argument("--waiting-on", help="等待对象")
     log.add_argument("--outcome", help="结果/复盘")
+    log.add_argument("--sport-type", dest="sport_type", help="运动类型，如 跑步/骑行/游泳/力量训练")
+    log.add_argument("--duration", help="运动时长（分钟）")
+    log.add_argument("--distance", help="运动距离（公里）")
+    log.add_argument("--intensity", help="运动强度 低/中/高")
+    log.add_argument("--calories", help="运动消耗（千卡）")
     log.add_argument("--note", default="", help="补充说明")
     log.add_argument("--done-at", help="完成时间 YYYY-MM-DD，默认done时为当前时刻")
     log.set_defaults(fn=cmd_log)
@@ -829,8 +989,23 @@ def build_parser():
     upd.add_argument("--blocker", help="当前卡点；传空字符串清空")
     upd.add_argument("--waiting-on", help="等待对象；传空字符串清空")
     upd.add_argument("--outcome", help="结果/复盘；传空字符串清空")
+    upd.add_argument("--sport-type", dest="sport_type", help="运动类型；传空字符串清空")
+    upd.add_argument("--duration", help="运动时长（分钟）；传空字符串清空")
+    upd.add_argument("--distance", help="运动距离（公里）；传空字符串清空")
+    upd.add_argument("--intensity", help="运动强度 低/中/高；传空字符串清空")
+    upd.add_argument("--calories", help="运动消耗（千卡）；传空字符串清空")
     upd.add_argument("--done-at", help="完成时间 YYYY-MM-DD，可修正补记任务的真实完成日")
     upd.set_defaults(fn=cmd_update)
+
+    sp = sub.add_parser("sport", help="记录一次运动")
+    sp.add_argument("--type", required=True, help="运动类型，如 跑步/骑行/游泳/力量训练")
+    sp.add_argument("--duration", required=True, help="时长（分钟）")
+    sp.add_argument("--distance", help="距离（公里，可选）")
+    sp.add_argument("--intensity", help="强度 低/中/高（可选）")
+    sp.add_argument("--calories", help="消耗热量（千卡，可选）")
+    sp.add_argument("--date", help="日期 YYYY-MM-DD，默认今天")
+    sp.add_argument("--note", default="", help="备注")
+    sp.set_defaults(fn=cmd_sport)
 
     lst = sub.add_parser("list", help="查询事件")
     lst.add_argument("--date", help="精确日期")

@@ -44,6 +44,11 @@
 | blocker | str | 否 | 当前卡点 |
 | waiting_on | str | 否 | 正在等待的人或事项 |
 | outcome | str | 否 | 完成/取消后的结果或复盘 |
+| sport_type | str | 否 | 运动类型，如 跑步/骑行/游泳/力量训练 |
+| duration_min | int/null | 否 | 运动时长（分钟） |
+| distance_km | number/null | 否 | 运动距离（公里） |
+| intensity | str | 否 | 运动强度 `低` / `中` / `高` |
+| calories | int/null | 否 | 运动消耗（千卡） |
 | tags | array | 否 | 标签数组 |
 | note | str | 否 | 补充说明 |
 | done_at | str | 否 | 完成时间 ISO8601；`status=done` 时写入，可由 `--done-at` 指定真实完成日 |
@@ -90,13 +95,28 @@
 {"event":"更换水冷","what":"水冷已换，散热器螺丝拧不上受阻","when":"<昨天日期>","deadline":"<本周日日期>","status":"blocked","category":"生活","tags":["硬件"]}
 ```
 
+### 运动模型
+
+用户说"跑步 5 公里 30 分钟""骑车 20 公里"时，可用 `sport` 快捷命令：
+
+```bash
+python scripts/event_tracker.py sport --type 跑步 --duration 30 --distance 5 --intensity 中 --calories 320
+```
+
+- 默认 `event=sport_type`、`category=健康`、`status=done`、`progress=100`、`priority=P2`
+- 默认 `tags=["运动", sport_type]`
+- `what` 自动生成，例如 `跑步 30 分钟，5 公里，强度 中`
+- `duration_min` 为必填正整数；`distance_km`、`intensity`、`calories` 可选
+- 也可以在 `log` / `update` 中使用 `--sport-type --duration --distance --intensity --calories`
+
 ## update 命令约定
 
-`update <id> [--status] [--what] [--when] [--deadline] [--tag] [--category] [--progress] [--next] [--blocker] [--waiting-on] [--outcome] [--note] [--priority] [--done-at]`
+`update <id> [--status] [--what] [--when] [--deadline] [--tag] [--category] [--progress] [--next] [--blocker] [--waiting-on] [--outcome] [--sport-type] [--duration] [--distance] [--intensity] [--calories] [--note] [--priority] [--done-at]`
 
 - 仅更新指定字段，其余继承最新版本；未提供的字段保持不变
 - `--deadline` / `--tag` / `--note` 传空字符串表示清空；`--priority` 传空字符串恢复默认 P2；`--category` 传空字符串归入 `其他`
 - `--progress` 接受 `0-100`，传空字符串清空；`--next` / `--blocker` / `--waiting-on` / `--outcome` 传空字符串清空
+- `--sport-type` / `--duration` / `--distance` / `--intensity` / `--calories` 传空字符串清空
 - `status=done` 且未显式传 `--progress` 时自动写入 `100`；`status=cancelled` 与 `done` 同属关闭状态，不计入未完成或逾期
 - `status` 转为 `done` 且无 `done_at` 时自动写入当前时刻；补记历史完成事项用 `--done-at YYYY-MM-DD` 指定真实完成日，避免按时完成率失真
 - `status` 从 `done` 转回其他状态时清空 `done_at`
