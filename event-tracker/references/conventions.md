@@ -109,6 +109,44 @@ python scripts/event_tracker.py sport --type 跑步 --duration 30 --distance 5 -
 - `duration_min` 为必填正整数；`distance_km`、`intensity`、`calories` 可选
 - 也可以在 `log` / `update` 中使用 `--sport-type --duration --distance --intensity --calories`
 
+## 日记文件（diary/YYYY-MM-DD.md）
+
+日记是**独立的 Markdown 文件**，路径为 `<vault>/日记/DSH/diary/YYYY-MM-DD.md`，不进 `events.jsonl`，也不参与事件统计。Obsidian 直接可读，frontmatter 可被 Dataview 查询：
+
+```markdown
+---
+type: diary
+date: 2026-12-20
+mood: 7
+energy: 6
+tags: [工作, 开发]
+event_ids: [E20261220-001]
+---
+
+# 2026-12-20
+
+## 今日记录
+
+今天把日记能力补上了，心情不错
+```
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| type | str | 固定 `diary`，便于 Dataview / 搜索区分 |
+| date | str | 与文件名一致的 `YYYY-MM-DD` |
+| mood | int | 心情 1-10，可选，未提供时不写该字段 |
+| energy | int | 精力 1-10，可选，未提供时不写该字段 |
+| tags | array | 日记标签，与事件 `tags` 相互独立，多次写入合并去重 |
+| event_ids | array | 关联的事件 ID（如 `E20261220-001`），多次写入合并去重 |
+
+约定：
+
+- 一天一个文件；`diary add` 多次写同一天时**追加**到 `## 今日记录` 小节末尾，不覆盖已有正文
+- frontmatter 由脚本维护（`type` / `date` / `mood` / `energy` / `tags` / `event_ids`），其余字段原样保留
+- `mood` / `energy` 只接受 1-10 的整数，越界或非数字直接报错
+- 只改写 `diary/` 目录下的当天文件，不触碰用户既有的其他日记 `.md`
+- `day --date` 是「当天视图」：日记原文 + 当天主事件（不含媒体/游戏）+ 媒体与游戏条数
+
 ## update 命令约定
 
 `update <id> [--status] [--what] [--when] [--deadline] [--tag] [--category] [--progress] [--next] [--blocker] [--waiting-on] [--outcome] [--sport-type] [--duration] [--distance] [--intensity] [--calories] [--note] [--priority] [--done-at]`

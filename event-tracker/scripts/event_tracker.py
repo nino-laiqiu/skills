@@ -67,6 +67,14 @@ def reviews_dir(vault):
     return data_dir(vault) / "reviews"
 
 
+def diary_dir(vault):
+    return data_dir(vault) / "diary"
+
+
+def diary_path(vault, day):
+    return diary_dir(vault) / (day.isoformat() + ".md")
+
+
 def load_events(vault):
     p = events_path(vault)
     if not p.is_file():
@@ -481,6 +489,246 @@ def cmd_sport(args):
     print("  what:     " + rec["what"])
     print("  category: " + rec["category"])
     print("  tags:     " + ", ".join(rec["tags"]))
+
+
+def parse_score(value, label="--mood"):
+    if value is None:
+        return None
+    s = str(value).strip()
+    if not s:
+        return None
+    try:
+        n = int(s)
+    except ValueError:
+        fail("%s 需为 1-10 的整数，收到: %r" % (label, value))
+    if n < 1 or n > 10:
+        fail("%s 需为 1-10 的整数，收到: %r" % (label, value))
+    return n
+
+
+def _split_frontmatter(text):
+    lines = text.splitlines()
+    if lines and lines[0].strip() == "---":
+        for i in range(1, len(lines)):
+            if lines[i].strip() == "---":
+                return lines[1:i], "\n".join(lines[i + 1:]).lstrip("\n")
+    return [], text
+
+
+def _fm_get(lines, key):
+    for line in lines:
+        if ":" in line:
+            k, v = line.split(":", 1)
+            if k.strip() == key:
+                return v.strip()
+    return ""
+
+
+def _fm_array(value):
+    s = str(value or "").strip()
+    if s.startswith("[") and s.endswith("]"):
+        s = s[1:-1]
+    return [x.strip().strip("\"'") for x in s.split(",") if x.strip()]
+
+
+def _fm_value(value):
+    if isinstance(value, list):
+        return "[" + ", ".join(str(x) for x in value) + "]"
+    return str(value)
+
+
+def _set_frontmatter(text, updates):
+    fm, body = _split_frontmatter(text)
+    for key, value in updates.items():
+        if value is None:
+            continue
+        line = "%s: %s" % (key, _fm_value(value))
+        found = False
+        for i, existing in enumerate(fm):
+            if ":" in existing and existing.split(":", 1)[0].strip() == key:
+                fm[i] = line
+                found = True
+                break
+        if not found:
+            fm.append(line)
+    return "---\n" + "\n".join(fm) + "\n---\n\n" + body.lstrip("\n")
+
+
+def _append_diary_section(text, content):
+    heading = "## 今日记录"
+    lines = text.splitlines()
+    idx = None
+    for i, line in enumerate(lines):
+        if line.strip() == heading:
+            idx = i
+            break
+    content = content.strip()
+    if idx is None:
+        if not text.endswith("\n"):
+            text += "\n"
+        return text + "\n" + heading + "\n\n" + content + "\n"
+    end = len(lines)
+    for j in range(idx + 1, len(lines)):
+        if lines[j].startswith("## "):
+            end = j
+            break
+    insert = []
+    if end > 0 and lines[end - 1].strip():
+        insert.append("")
+    insert.extend(content.splitlines())
+    insert.append("")
+    new_lines = lines[:end] + insert + lines[end:]
+    return "\n".join(new_lines).rstrip("\n") + "\n"
+
+
+def _diary_date_from_path(path):
+    try:
+        return dt.date.fromisoformat(path.stem)
+    except ValueError:
+        return None
+
+
+def cmd_diary_add(args):
+    vault = resolve_vault(args.vault)
+    day = parse_day(args.date, "--date") if args.date else dt.date.today()
+    content = (args.content or "").strip("\n")
+    if not content.strip():
+        fail("--content 不能为空")
+    d = diary_dir(vault)
+    d.mkdir(parents=True, exist_ok=True)
+    path = diary_path(vault, day)
+    existing = path.read_text(encoding="utf-8") if path.exists() else ""
+    updates = {"type": "diary", "date": day.isoformat()}
+    mood = parse_score(args.mood, "--mood") if args.mood is not None else None
+    energy = parse_score(args.energy, "--energy") if args.energy is not None else None
+    if mood is not None:
+        updates["mood"] = mood
+    if energy is not None:
+        updates["energy"] = energy
+    fm, _ = _split_frontmatter(existing)
+    if args.tag:
+        tags = _fm_array(_fm_get(fm, "tags"))
+        for t in args.tag.split(","):
+            t = t.strip()
+            if t and t not in tags:
+                tags.append(t)
+        updates["tags"] = tags
+    if args.event_id:
+        event_ids = _fm_array(_fm_get(fm, "event_ids"))
+        for eid in args.event_id.split(","):
+            eid = eid.strip()
+            if eid and eid not in event_ids:
+                event_ids.append(eid)
+        updates["event_ids"] = event_ids
+    if existing:
+        text = _set_frontmatter(existing, updates)
+    else:
+        text = "---\ntype: diary\ndate: %s\n---\n\n# %s\n" % (day.isoformat(), day.isoformat())
+        text = _set_frontmatter(text, updates)
+    text = _append_diary_section(text, content)
+    path.write_text(text, encoding="utf-8")
+    print("已写入日记: %s" % path)
+    print("  date: %s" % day.isoformat())
+    if mood is not None:
+        print("  mood: %s" % mood)
+    if energy is not None:
+        print("  energy: %s" % energy)
+
+
+def cmd_diary_show(args):
+    vault = resolve_vault(args.vault)
+    day = parse_day(args.date, "--date") if args.date else dt.date.today()
+    path = diary_path(vault, day)
+    if not path.exists():
+        print("该日期还没有日记: %s" % path)
+        return
+    print("日记: %s" % path)
+    print("")
+    print(path.read_text(encoding="utf-8"))
+
+
+def cmd_diary_list(args):
+    vault = resolve_vault(args.vault)
+    d = diary_dir(vault)
+    if not d.is_dir():
+        print("暂无日记")
+        return
+    lo = parse_day(args.from_date, "--from") if args.from_date else None
+    hi = parse_day(args.to_date, "--to") if args.to_date else None
+    rows = []
+    for p in d.glob("*.md"):
+        day = _diary_date_from_path(p)
+        if not day:
+            continue
+        if lo and day < lo:
+            continue
+        if hi and day > hi:
+            continue
+        rows.append((day, p))
+    rows.sort()
+    if not rows:
+        print("无匹配日记")
+        return
+    for day, p in rows:
+        text = p.read_text(encoding="utf-8")
+        fm, body = _split_frontmatter(text)
+        tags = _fm_array(_fm_get(fm, "tags"))
+        tag_text = (" | #" + " #".join(tags)) if tags else ""
+        print("%s | %d 字%s" % (day.isoformat(), len(body.strip()), tag_text))
+
+
+def cmd_diary_search(args):
+    vault = resolve_vault(args.vault)
+    d = diary_dir(vault)
+    if not d.is_dir():
+        print("暂无日记")
+        return
+    query = (args.query or "").strip()
+    if not query:
+        fail("搜索词不能为空")
+    matches = []
+    for p in sorted(d.glob("*.md")):
+        day = _diary_date_from_path(p)
+        if not day:
+            continue
+        text = p.read_text(encoding="utf-8")
+        for n, line in enumerate(text.splitlines(), 1):
+            if query.lower() in line.lower():
+                matches.append((day, n, line.strip()))
+    if not matches:
+        print("无匹配日记")
+        return
+    for day, n, line in matches:
+        print("%s:%d  %s" % (day.isoformat(), n, line))
+
+
+def cmd_day(args):
+    vault = resolve_vault(args.vault)
+    day = parse_day(args.date, "--date") if args.date else dt.date.today()
+    print("# %s" % day.isoformat())
+    path = diary_path(vault, day)
+    if path.exists():
+        print("日记: %s" % path)
+        print("")
+        print(path.read_text(encoding="utf-8"))
+    else:
+        print("日记: 未记录")
+    rows = [e for e in latest_events(load_events(vault)) if event_day(e) == day]
+    main = [e for e in rows if not is_media_event(e) and not is_game_event(e)]
+    media = [e for e in rows if is_media_event(e)]
+    game = [e for e in rows if is_game_event(e)]
+    print("")
+    if main:
+        print("主事件（%d）:" % len(main))
+        for e in main:
+            print("- %s [%s] %s — %s" % (
+                e.get("id", ""), e.get("status", "?"), e.get("event", ""), e.get("what", "")))
+    else:
+        print("主事件: 无")
+    if media:
+        print("媒体事件: %d 条（见 media.html）" % len(media))
+    if game:
+        print("游戏事件: %d 条（见 games.html）" % len(game))
 
 
 def cmd_list(args):
@@ -1006,6 +1254,35 @@ def build_parser():
     sp.add_argument("--date", help="日期 YYYY-MM-DD，默认今天")
     sp.add_argument("--note", default="", help="备注")
     sp.set_defaults(fn=cmd_sport)
+
+    diary = sub.add_parser("diary", help="写日记（独立 Markdown 文件，不写入 events.jsonl）")
+    diary_sub = diary.add_subparsers(dest="diary_cmd", required=True)
+
+    dadd = diary_sub.add_parser("add", help="追加日记")
+    dadd.add_argument("--date", help="日期 YYYY-MM-DD，默认今天")
+    dadd.add_argument("--content", required=True, help="日记正文")
+    dadd.add_argument("--mood", help="心情 1-10")
+    dadd.add_argument("--energy", help="精力 1-10")
+    dadd.add_argument("--tag", help="逗号分隔标签")
+    dadd.add_argument("--event-id", dest="event_id", help="逗号分隔关联事件 ID")
+    dadd.set_defaults(fn=cmd_diary_add)
+
+    dshow = diary_sub.add_parser("show", help="查看某天日记")
+    dshow.add_argument("--date", help="日期 YYYY-MM-DD，默认今天")
+    dshow.set_defaults(fn=cmd_diary_show)
+
+    dlist = diary_sub.add_parser("list", help="列出日记")
+    dlist.add_argument("--from", dest="from_date", help="起始日期 YYYY-MM-DD")
+    dlist.add_argument("--to", dest="to_date", help="结束日期 YYYY-MM-DD")
+    dlist.set_defaults(fn=cmd_diary_list)
+
+    dsearch = diary_sub.add_parser("search", help="搜索日记正文")
+    dsearch.add_argument("query", help="搜索词")
+    dsearch.set_defaults(fn=cmd_diary_search)
+
+    day = sub.add_parser("day", help="查看某天日记和事件汇总")
+    day.add_argument("--date", help="日期 YYYY-MM-DD，默认今天")
+    day.set_defaults(fn=cmd_day)
 
     lst = sub.add_parser("list", help="查询事件")
     lst.add_argument("--date", help="精确日期")

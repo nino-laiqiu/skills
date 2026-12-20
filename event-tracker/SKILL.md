@@ -1,9 +1,9 @@
 ---
 name: event-tracker
-description: "记录事件进展，周月归纳，生成看板。触发词：事件追踪、Event Tracker、记录事件、周梳理、看板、生成看板。"
+description: "记录事件进展、写日记、周月归纳、生成看板。触发词：事件追踪、Event Tracker、写日记、日记、记录事件、周梳理、看板、生成看板。"
 description_zh: "事件追踪：事件日记、周月归纳与看板"
 description_en: "Event Tracker: event journaling, reviews and dashboard"
-version: 0.7.0
+version: 0.8.0
 metadata: {"clawdbot": {"emoji": "📋"}}
 display_name: "事件追踪"
 display_name_en: "Event Tracker"
@@ -13,9 +13,9 @@ visibility: "public"
 
 # 事件追踪 (Event Tracker) — 事件日记、周/月归纳与看板
 
-把口述的事件进展变成可检索的结构化流水，按周/月归纳成报告，并生成一眼看清待办与截止日的可视化看板。数据落在 Obsidian vault 的 `日记/DSH/`，**不改动现有日记正文**。归纳由助手在对话中直接完成，不需要任何外部 API、密钥或第三方依赖。
+把口述的事件进展变成可检索的结构化流水，把每天的感受写成 Obsidian 可直接阅读的 Markdown 日记，按周/月归纳成报告，并生成一眼看清待办与截止日的可视化看板。数据落在 Obsidian vault 的 `日记/DSH/`；`diary` 只写独立的 `diary/YYYY-MM-DD.md`，**不写入 `events.jsonl`，也不改动用户已有的其他日记文件**。归纳由助手在对话中直接完成，不需要任何外部 API、密钥或第三方依赖。
 
-四项能力互为补充：`log` 沉淀数据，`list` 精确检索，`weekly`/`monthly` 做周期性回顾，`web` 提供日常快速总览。
+五项能力互为补充：`log` 沉淀数据，`diary` 沉淀当天的心情与感受，`list` 精确检索，`weekly`/`monthly` 做周期性回顾，`web` 提供日常快速总览。
 
 ## 何时使用
 
@@ -23,6 +23,7 @@ visibility: "public"
 - **记录运动**：用户描述"今天跑步 5 公里 30 分钟"时，用 `sport` 命令或 `log` 的运动字段记录
 - **更新**：用户说"那件事做完了""截止日改到下周""被卡住了"——用 `update` 追加新版本，不覆盖历史
 - **查询**：用户问"之前那件事什么时候截止""某天记了什么""哪些快到期了"（`list --due 7`）
+- **写日记**：用户说"记一下今天""写日记""今天心情不错"——用 `diary add` 追加到当天 Markdown 日记；用户问"这天都发生了什么"用 `day --date` 把日记与当天事件一起看
 - **周/月梳理**：用户说"这周梳理一下""周总结""这个月做了什么"——生成报告骨架并由助手回填归纳
 - **看板**：用户说"生成看板""看看还有什么没做"——产出 HTML 与 Markdown 双份看板
 - **媒体与游戏同步**：用户说"同步 Movie&TV List / Animation / Game Time""拉取 2026 电影/动漫/游戏"——通过 Notion MCP 拉取并按标题匹配更新事件，规则见 `references/notion-media-sync.md`
@@ -42,6 +43,7 @@ vault 来源优先级：`--vault` 参数 > `%APPDATA%/obsidian/obsidian.json` �
 
 数据目录固定为 vault 下的 `日记/DSH/`（目录名沿用历史值 `DSH`，与技能标识解耦，改名不迁移既有数据）：
 - `events.jsonl` — 事件流水（append-only，一行一事件）
+- `diary/YYYY-MM-DD.md` — 日记（Markdown + YAML frontmatter，Obsidian 直接可读；**不进入 `events.jsonl`**）
 - `reviews/YYYY-Www.md` — 周梳理
 - `reviews/YYYY-MM.md` — 月梳理
 
@@ -120,7 +122,25 @@ python scripts/event_tracker.py stale 7                       # 超过 7 天未�
 
 查询结果按截止日升序（无截止排末尾），便于先看最紧急的。
 
-### 4. 周/月梳理（两步）
+### 4. 写日记（diary）
+
+日记是独立的 Markdown 文件，落在 vault 的 `日记/DSH/diary/YYYY-MM-DD.md`，**不写入 `events.jsonl`**，在 Obsidian 里直接可读（YAML frontmatter + 正文）。
+
+```bash
+python scripts/event_tracker.py diary add --content "今天把日记能力补上了，心情不错" --mood 7 --energy 6 --tag "工作,开发" --event-id E20261220-001
+python scripts/event_tracker.py diary add --date 2026-12-20 --content "晚上又想到一个点子"   # 同一天再写一段，追加不覆盖
+python scripts/event_tracker.py diary show --date 2026-12-20     # 看当天日记原文
+python scripts/event_tracker.py diary list --from 2026-12-01 --to 2026-12-31
+python scripts/event_tracker.py diary search 跑步
+python scripts/event_tracker.py day --date 2026-12-20            # 当天日记 + 主事件 + 媒体/游戏条数
+```
+
+- 一天一个文件；同一天多次 `diary add` 都追加到 `## 今日记录` 小节末尾，不覆盖已有正文
+- `--mood` / `--energy` 为 1-10 整数，写入 frontmatter；`--tag`、`--event-id` 与已有值合并去重
+- `--date` 省略时默认今天，也可用来补写过去的日记
+- 只写 `diary/` 下的文件，不碰用户已有的其他日记 `.md`
+
+### 5. 周/月梳理（两步）
 
 **第一步 — 生成骨架**（脚本只做筛选与统计，不生成归纳）：
 
@@ -143,7 +163,7 @@ python scripts/event_tracker.py monthly --month 2026-11
 
 覆盖已有报告前脚本自动写 `.bak`；无事件时生成占位报告而非报错。
 
-### 5. 看板（web）
+### 6. 看板（web）
 
 一次生成主事件看板、影视/动漫看板和游戏看板共六份文件：
 - `dashboard.html` / `dashboard.md` — 主事件看板，只展示非媒体事件
@@ -170,7 +190,7 @@ python scripts/event_tracker.py web --year 2025               # 查看指定年�
 - `category` 固定为 工作 / 副业 / 学习 / 生活 / 健康 / 财务 / 娱乐 七个一级分类；旧事件缺失或非法值时默认归入「其他」
 - 两份看板统计口径与排序完全一致；零依赖、纯静态，数据更新后重跑命令刷新
 
-### 6. 备份（backup）
+### 7. 备份（backup）
 
 打包技能文件与事件数据，用于换电脑迁移：
 
@@ -181,7 +201,7 @@ python scripts/event_tracker.py backup --out "E:/backup.zip"  # 自定义路径
 
 zip 内分 `skill/`（技能全部文件）与 `data/`（事件流水、报告、看板）两区，附 `RESTORE.txt` 恢复说明。换电脑时解压后按说明放回对应位置即可。
 
-### 7. Notion 媒体同步
+### 8. Notion 媒体同步
 
 电影、动漫和游戏以 Notion 为源，不重复手工记事件。拉取 `Movie&TV List`、`Animation` 和 `Game Time` 的 2026 数据后，按 `references/notion-media-sync.md` 的字段映射和标题归一化规则同步：匹配已有事件则追加更新版本，未匹配才新增；状态更新以 Notion 为准（Done → done、Doing → doing、Fail → cancelled）。
 
@@ -190,7 +210,7 @@ zip 内分 `skill/`（技能全部文件）与 `data/`（事件流水、报告�
 - 记录后回显事件 ID 与关键字段，让用户确认
 - 梳理后回显报告路径与事件数，并摘要要点
 - 归纳必须回填到报告文件，不得只口头输出
-- 不主动修改用户现有日记 `.md` 文件
+- 不主动修改用户现有日记 `.md` 文件；`diary add` 只追加 `diary/` 下当天文件，不覆盖原有正文
 
 ## 已知限制
 
@@ -201,3 +221,4 @@ zip 内分 `skill/`（技能全部文件）与 `data/`（事件流水、报告�
 - 优先级只有 P0/P1/P2 三档，未标注一律按 P2 计，没有「不适用/未定级」这一档
 - 延迟率只看「当前仍未完成且已逾期」的任务，不含历史上晚交付的已完成任务（那部分由按时完成率反映）
 - 按时完成率依赖 `done_at`；补记的历史完成事项若未指定 `--done-at`，会被视为当日完成
+- 日记不接入 HTML 看板，按需求保持 Markdown 原文直接在 Obsidian 里读；`mood` / `energy` 只接受 1-10 整数
