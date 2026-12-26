@@ -12,7 +12,7 @@ CLOSED_STATUSES = {"done", "cancelled"}
 PRIORITY_SET = {"P0", "P1", "P2"}
 DEFAULT_PRIORITY = "P2"
 INTENSITY_SET = {"低", "中", "高"}
-PRIMARY_CATEGORIES = ("工作", "副业", "学习", "生活", "健康", "财务", "娱乐")
+PRIMARY_CATEGORIES = ("工作", "副业", "学习", "生活", "健康", "娱乐", "购物")
 FALLBACK_CATEGORY = "其他"
 CATEGORY_ORDER = PRIMARY_CATEGORIES + (FALLBACK_CATEGORY,)
 CATEGORY_SET = set(CATEGORY_ORDER)
@@ -1212,7 +1212,7 @@ def build_parser():
     log.add_argument("--status", default="doing", help="todo/doing/done/blocked/cancelled")
     log.add_argument("--tag", help="逗号分隔标签")
     log.add_argument("--category", default=FALLBACK_CATEGORY,
-                     help="一级分类：工作/副业/学习/生活/健康/财务/娱乐（默认其他）")
+                     help="一级分类：工作/副业/学习/生活/健康/娱乐/购物（默认其他）")
     log.add_argument("--priority", default=DEFAULT_PRIORITY,
                      help="重要级别 P0/P1/P2（默认 P2）")
     log.add_argument("--progress", help="进度 0-100；done 未提供时默认 100")
@@ -1236,7 +1236,7 @@ def build_parser():
     upd.add_argument("--when", help="新发生日 YYYY-MM-DD")
     upd.add_argument("--deadline", help="新截止日 YYYY-MM-DD；传空字符串清空")
     upd.add_argument("--tag", help="新标签（逗号分隔）；传空字符串清空")
-    upd.add_argument("--category", help="一级分类：工作/副业/学习/生活/健康/财务/娱乐；传空字符串归入其他")
+    upd.add_argument("--category", help="一级分类：工作/副业/学习/生活/健康/娱乐/购物；传空字符串归入其他")
     upd.add_argument("--note", help="新备注；传空字符串清空")
     upd.add_argument("--priority", help="重要级别 P0/P1/P2；传空字符串恢复默认 P2")
     upd.add_argument("--progress", help="进度 0-100；传空字符串清空")

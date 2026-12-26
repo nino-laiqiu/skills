@@ -20,7 +20,7 @@ PRIORITY_META = {
 }
 DEFAULT_PRIORITY = "P2"
 PRIORITY_ORDER = ("P0", "P1", "P2")
-PRIMARY_CATEGORIES = ("工作", "副业", "学习", "生活", "健康", "财务", "娱乐")
+PRIMARY_CATEGORIES = ("工作", "副业", "学习", "生活", "健康", "娱乐", "购物")
 FALLBACK_CATEGORY = "其他"
 CATEGORY_ORDER = PRIMARY_CATEGORIES + (FALLBACK_CATEGORY,)
 CATEGORY_SET = set(CATEGORY_ORDER)
@@ -158,10 +158,14 @@ def _prepare(events, today):
             "_cancelled": cancelled,
             "_closed": done or cancelled,
         })
-    # 未完成优先，其次按紧急度，再按截止日期
-    items.sort(key=lambda x: (x["_closed"], x["_rank"], x["deadline"] or "9999",
-                              x["priority"], x["id"] or x["event"]))
-    return items
+    # 未完成：紧急度 → 截止日 → 优先级 → id；已完成/已取消：记于(when) 降序 → 优先级 → id
+    open_items = [x for x in items if not x["_closed"]]
+    closed_items = [x for x in items if x["_closed"]]
+    open_items.sort(key=lambda x: (x["_rank"], x["deadline"] or "9999",
+                                   x["priority"], x["id"] or x["event"]))
+    closed_items.sort(key=lambda x: (x["priority"], x["id"] or x["event"]))
+    closed_items.sort(key=lambda x: x["when"] or "", reverse=True)
+    return open_items + closed_items
 
 
 def _metrics(items):
@@ -202,7 +206,10 @@ def build_dashboard(events, today=None, year=None):
     items = [x for x in all_items if x["year"] == year]
     m = _metrics(items)
 
-    all_categories = [c for c in CATEGORY_ORDER if any(x["category"] == c for x in all_items)]
+    # 始终展示全部一级分类；「其他」仅在旧数据实际使用后出现。
+    all_categories = list(PRIMARY_CATEGORIES)
+    if any(x["category"] == FALLBACK_CATEGORY for x in all_items):
+        all_categories.append(FALLBACK_CATEGORY)
     years = sorted({x["year"] for x in all_items if x["year"]} | {year}, reverse=True)
     generated = dt.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %z")
 
@@ -430,7 +437,7 @@ h1{font-size:26px;font-weight:600;letter-spacing:0;line-height:1.2}
 <a class="board-link" href="media.html">影视与动漫</a>
 <a class="board-link" href="games.html">游戏</a>
 </div>
-<div class="sub">截至 %(generated)s · 未完成优先，按紧急度排序</div>
+<div class="sub">截至 %(generated)s · 未完成按紧急度，已完成按记于日期倒序</div>
 </header>
 <div class="section-head"><h2 class="section-title">概览</h2></div>
 %(metrics)s
@@ -609,7 +616,7 @@ def build_dashboard_md(events, today=None, year=None):
         "> [!info] 概览",
         "> 待办 **%d** · 🔴 逾期 **%d** · 🟡 3天内截止 **%d** · ✅ 已完成 **%d** · ⏹ 已取消 **%d**"
         % (m["pending"], len(overdue), len(due3), m["done"], m["cancelled"]),
-        "> 截至 %s · 未完成优先，按紧急度排序" % generated,
+        "> 截至 %s · 未完成按紧急度，已完成按记于日期倒序" % generated,
         "",
         "## 重要级别完成度",
         "",

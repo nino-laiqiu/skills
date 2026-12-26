@@ -3,7 +3,7 @@ name: event-tracker
 description: "记录事件进展、写日记、周月归纳、生成看板。触发词：事件追踪、Event Tracker、日记、写日记、记录事件、周梳理、看板、生成看板。"
 description_zh: "事件追踪：事件日记、周月归纳与看板"
 description_en: "Event Tracker: event journaling, reviews and dashboard"
-version: 0.8.3
+version: 0.8.7
 metadata: {"clawdbot": {"emoji": "📋"}}
 display_name: "事件追踪"
 display_name_en: "Event Tracker"
@@ -27,6 +27,7 @@ visibility: "public"
 - **周/月梳理**：用户说"这周梳理一下""周总结""这个月做了什么"——生成报告骨架并由助手回填归纳
 - **看板**：用户说"生成看板""看看还有什么没做"——产出 HTML 与 Markdown 双份看板
 - **媒体与游戏同步**：用户说"同步 Movie&TV List / Animation / Game Time""拉取 2026 电影/动漫/游戏"——通过 Notion MCP 拉取并按标题匹配更新事件，规则见 `references/notion-media-sync.md`
+- **个人模式提醒**：记录新事件、更新进展、处理反复延期/重启或讨论长期计划时，读取 `references/personal-patterns.md`；命中相似模式才给简短提醒。
 
 ## 环境前提
 
@@ -75,7 +76,7 @@ python scripts/event_tracker.py log \
 
 用户口述事件很少正好按模板来，缺项要问，不能替他猜：
 
-- **一级分类**：工作 / 副业 / 学习 / 生活 / 健康 / 财务 / 娱乐，必须是用户认可的选择，不许默认落「其他」
+- **一级分类**：工作 / 副业 / 学习 / 生活 / 健康 / 娱乐 / 购物，必须是用户认可的选择，不许默认落「其他」
 - **截止日**：有就记日期；确实没有也要用户明说「没有截止日」才留空
 - **优先级**：P0 / P1 / P2，三选一
 - **状态**：`todo` / `doing` / `done` / `blocked` / `cancelled` 按语义判断，有歧义才问一次（如「把稿子发出去了」是 done 还是等回复）
@@ -109,7 +110,7 @@ python scripts/event_tracker.py update E20261123-001 --status done --done-at 202
 ```
 
 - `--deadline` / `--tag` / `--note` 传空字符串表示清空；未提供的字段保持不变
-- `--category` 必须是 工作 / 副业 / 学习 / 生活 / 健康 / 财务 / 娱乐 之一，传空字符串归入「其他」
+- `--category` 必须是 工作 / 副业 / 学习 / 生活 / 健康 / 娱乐 / 购物 之一，传空字符串归入「其他」
 - `--priority P0|P1|P2` 调整重要级别，传空字符串恢复默认 P2
 - `--progress 0-100` 设置进度，传空字符串清空；`--next` / `--blocker` / `--waiting-on` / `--outcome` 设置下一步、卡点、等待对象和结果，传空字符串清空
 - `--sport-type` / `--duration` / `--distance` / `--intensity` / `--calories` 更新运动字段，传空字符串清空
@@ -192,7 +193,7 @@ python scripts/event_tracker.py web --year 2025               # 查看指定年�
 看板特性：
 - HTML 默认显示当年事件，标题里的年份是可切换下拉框（只列出数据中存在的年份，不含「全部」）；切换年份后指标卡与统计卡动态更新；`--year` 可指定默认选中的年份
 - Markdown 按默认年份生成
-- 未完成优先，按紧急度排序：逾期 → 今天截止 → 3天内 → 7天内 → 无截止 → 已完成（截止日相同时 P0 优先）
+- 未完成优先，按紧急度排序：逾期 → 今天截止 → 3天内 → 7天内 → 无截止；已完成 / 已取消排在后面，按「记于」(`when`) 日期降序（新的在前），同一天再按优先级、id
 - **重要级别完成度**：总任务数、完成数、未完成数、完成度（完成数÷总数）、已逾期未完成数、P0 未完成数、P0 已逾期未完成数、延迟率（已逾期未完成÷未完成数；无未完成时显示「—」）
 - HTML 版：概览指标合并为单层统计条并可点击筛选；顶部只按一级分类筛选；每条事件下方显示小标签；搜索框可搜索标签或事件内容；长描述默认两行并支持展开，备注里的 URL 显示为「查看链接」
 - 事件行会展示 `progress`、`next_action`、`blocker`、`waiting_on`、`outcome`；`cancelled` 显示为已取消，不计入未完成和逾期
@@ -200,7 +201,7 @@ python scripts/event_tracker.py web --year 2025               # 查看指定年�
 - 游戏看板：带 `游戏` 标签的事件从主看板移出，进入 `games.html`；可按年份、状态和搜索筛选
 - Markdown 版：YAML frontmatter 含统计字段（可被 Dataview 查询），含「重要级别完成度」表格、概览 callout、待办表与已完成表（均带优先级与一级分类列），逾期 🔴 / 临期 🟠🟡
 - `priority` 缺省或非法值一律按 **P2** 统计（不设「未定级」桶，P0+P1+P2 数之和恒等于总数）
-- `category` 固定为 工作 / 副业 / 学习 / 生活 / 健康 / 财务 / 娱乐 七个一级分类；旧事件缺失或非法值时默认归入「其他」
+- `category` 固定为 工作 / 副业 / 学习 / 生活 / 健康 / 娱乐 / 购物 七个一级分类；旧事件缺失或非法值时默认归入「其他」
 - 两份看板统计口径与排序完全一致；零依赖、纯静态，数据更新后重跑命令刷新
 
 ### 7. 备份（backup）
@@ -217,6 +218,10 @@ zip 内分 `skill/`（技能全部文件）与 `data/`（事件流水、报告�
 ### 8. Notion 媒体同步
 
 电影、动漫和游戏以 Notion 为源，不重复手工记事件。拉取 `Movie&TV List`、`Animation` 和 `Game Time` 的 2026 数据后，按 `references/notion-media-sync.md` 的字段映射和标题归一化规则同步：匹配已有事件则追加更新版本，未匹配才新增；状态更新以 Notion 为准（Done → done、Doing → doing、Fail → cancelled）。
+
+### 9. 个人模式提醒
+
+在记录新事件、更新进展、处理反复延期/重启或讨论长期计划时，先读取 `references/personal-patterns.md`。仅当新事件命中其中的触发模式时，在完成主要回答后用一行简短“提醒：……”指出；普通查询、无匹配或用户要求不要提醒时不主动提。提醒不诊断、不贴标签、不复述隐私细节，同一模式无新事实不重复。
 
 ## 交互约定
 
